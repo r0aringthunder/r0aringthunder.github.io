@@ -94,5 +94,36 @@
     clear: function () { keys().forEach(rm); mem = {}; }
   };
 
+  /* ---------- attachments: the ORIGINAL files, untouched ----------
+     localStorage is far too small for pictures and audio (and only holds text), so the files themselves live in
+     IndexedDB, keyed "<chatId>/<mediaId>". Nothing is resized or re-encoded on the way in, so a chat that is
+     reopened — or replayed into a fresh session — shows and sends exactly what was attached. */
+  var blobs = {}, idb = null;
+  function open() {
+    if (idb) return idb;
+    return (idb = new Promise(function (res, rej) {
+      if (!window.indexedDB) return rej(new Error("no indexedDB"));
+      var r = indexedDB.open("gnano-media", 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore("files"); };
+      r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
+    }));
+  }
+  function tx(mode, fn) {
+    return open().then(function (db) { return new Promise(function (res, rej) { var t = db.transaction("files", mode), out = fn(t.objectStore("files")); t.oncomplete = function () { res(out && out.result !== undefined ? out.result : undefined); }; t.onerror = t.onabort = function () { rej(t.error); }; }); });
+  }
+  var range = function (chatId) { return IDBKeyRange.bound(chatId + "/", chatId + "/￿"); };
+  Store.media = {
+    put: function (chatId, id, blob) { blobs[chatId + "/" + id] = blob; return tx("readwrite", function (s) { return s.put(blob, chatId + "/" + id); }).catch(function () {}); },
+    get: function (chatId, id) {
+      var k = chatId + "/" + id; if (blobs[k]) return Promise.resolve(blobs[k]);
+      return tx("readonly", function (s) { return s.get(k); }).then(function (b) { if (b) blobs[k] = b; return b || null; }).catch(function () { return null; });
+    },
+    delChat: function (chatId) { Object.keys(blobs).forEach(function (k) { if (k.indexOf(chatId + "/") === 0) delete blobs[k]; }); return tx("readwrite", function (s) { return s.delete(range(chatId)); }).catch(function () {}); },
+    copy: function (from, to, ids) { var self = this; return Promise.all(ids.map(function (id) { return self.get(from, id).then(function (b) { return b && self.put(to, id, b); }); })); },
+    clear: function () { blobs = {}; return tx("readwrite", function (s) { return s.clear(); }).catch(function () {}); },
+    /** Total bytes of attachments kept. */
+    bytes: function () { return open().then(function (db) { return new Promise(function (res) { var n = 0, c = db.transaction("files").objectStore("files").openCursor(); c.onsuccess = function () { var cur = c.result; if (cur) { n += cur.value.size || 0; cur.continue(); } else res(n); }; c.onerror = function () { res(n); }; }); }).catch(function () { return 0; }); }
+  };
+
   window.GStore = Store;
 })();

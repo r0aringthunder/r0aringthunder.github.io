@@ -63,9 +63,11 @@
       box.addEventListener("pointerup", function () { drag = null; }); box.addEventListener("pointercancel", function () { drag = null; });
       box.addEventListener("keydown", function (e) { var d = e.shiftKey ? 10 : 2, k = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key]; if (!k) return; e.preventDefault(); c.x = clamp(c.x + k[0], 0, dw - c.w); c.y = clamp(c.y + k[1], 0, dh - c.h); paint(); });
       m.apply = function () {
-        if (done) return; done = true; var sx = c.x / scale, sy = c.y / scale, sw = c.w / scale, sh = c.h / scale, k = Math.min(1, 2048 / Math.max(sw, sh)), out = el("canvas");
-        out.width = Math.round(sw * k); out.height = Math.round(sh * k); out.getContext("2d").drawImage(bmp, sx, sy, sw, sh, 0, 0, out.width, out.height);
-        out.toBlob(function (b) { m.close(b); }, "image/jpeg", 0.92);
+        // Crop at the image's own resolution: never scaled down (only absurdly large crops are capped), and lossless
+        // PNG when the source was PNG/WebP (screenshots, UI, text) — JPEG at 0.97 for photos.
+        if (done) return; done = true; var sx = c.x / scale, sy = c.y / scale, sw = c.w / scale, sh = c.h / scale, k = Math.min(1, 8192 / Math.max(sw, sh)), out = el("canvas"), lossless = /png|webp|gif|bmp/i.test(blob.type || "");
+        out.width = Math.max(1, Math.round(sw * k)); out.height = Math.max(1, Math.round(sh * k)); var g = out.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(bmp, sx, sy, sw, sh, 0, 0, out.width, out.height);
+        out.toBlob(function (b) { m.close(b); }, lossless ? "image/png" : "image/jpeg", 0.97);
       };
       m.onClose = function (r) { bmp.close && bmp.close(); resolve(r || null); };
       footer(m, "Apply crop", '<button class="btn btn-sm" type="button" data-m="reset"><i class="bi bi-arrow-counterclockwise"></i> Reset</button>');

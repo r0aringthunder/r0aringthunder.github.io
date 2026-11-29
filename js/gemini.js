@@ -123,15 +123,21 @@
     var p = persona(chat.persona), base = chat.system || (p ? p.system : persona("assistant").system);
     return chat.summary ? base + "\n\nSummary of the earlier part of this conversation (it already happened; treat it as memory):\n" + chat.summary : base;
   }
-  function history(chat) {
+  /** The conversation as prompts for a fresh session. Attached images and audio are read back from the media store at
+      full quality (nothing was ever resized), so a reopened chat still lets the model see and hear what you attached. */
+  async function historyParts(chat) {
     var out = [];
-    chat.messages.forEach(function (m) {
-      if (m.compacted || m.error || !m.text) return;
-      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("") +
-        (m.images && m.images.length ? "\n[" + m.images.length + " image(s) were attached here; not restored]" : "") + (m.audio ? "\n[audio was attached here; not restored]" : "");
-      if (!out.length && m.role !== "user") return;
-      out.push({ role: m.role, content: m.text + extra });
-    });
+    for (var i = 0; i < chat.messages.length; i++) {
+      var m = chat.messages[i]; if (m.compacted || m.error || !m.text) continue; if (!out.length && m.role !== "user") continue;
+      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join(""), parts = [], lost = 0, kinds = m.media || [];
+      for (var k = 0; k < kinds.length; k++) {
+        var md = kinds[k], usable = (md.kind === "image" && caps.img) || (md.kind === "audio" && caps.audio), blob = usable ? await Store.media.get(chat.id, md.id) : null;
+        if (blob) parts.push({ type: md.kind, value: blob }); else lost++;
+      }
+      lost += (m.images ? m.images.length : 0) + (m.audio && !kinds.some(function (x) { return x.kind === "audio"; }) ? 1 : 0);   // saved by an older version: only a thumbnail was kept
+      var txt = m.text + extra + (lost ? "\n[" + lost + " attachment(s) were here and are no longer available]" : "");
+      out.push({ role: m.role, content: parts.length ? [{ type: "text", value: txt }].concat(parts) : txt });
+    }
     return out;
   }
   function sigOf(chat) { var st = chat.settings; return JSON.stringify([systemText(chat), chat.langIn, chat.langOut, st.samplingMode, st.topK, st.temperature, caps.img, caps.audio]); }
@@ -146,7 +152,7 @@
     var sig = sigOf(chat), l = S.live.get(chat.id);
     if (l && l.sig === sig) return l.session;
     drop(chat.id); evict(chat.id);
-    var o = baseOpts(chat); o.initialPrompts = [{ role: "system", content: systemText(chat) }].concat(history(chat));
+    var o = baseOpts(chat); o.initialPrompts = [{ role: "system", content: systemText(chat) }].concat(await historyParts(chat));
     if (monitor) o.monitor = function (m) { m.addEventListener("downloadprogress", function (e) { monitor(e.loaded); }); };
     if (S.createCtl) o.signal = S.createCtl.signal;
     var session = await createRetry(o);
@@ -189,9 +195,10 @@
   }
   function storageInfo() {
     var kb = Store.bytes() / 1024; $("#g-store").textContent = (kb < 1024 ? kb.toFixed(0) + " KB" : (kb / 1024).toFixed(1) + " MB") + " · " + Store.index().length + " chats" + (Store.persistent ? "" : " · memory only");
+    Store.media.bytes().then(function (n) { if (n > 0) $("#g-store").textContent += " · " + (n < 1048576 ? (n / 1024).toFixed(0) + " KB" : (n / 1048576).toFixed(1) + " MB") + " media"; });
   }
   function removeChat(id) {
-    if (S.busy && S.chat.id === id && S.ctl) S.ctl.abort(); drop(id); Store.remove(id);
+    if (S.busy && S.chat.id === id && S.ctl) S.ctl.abort(); drop(id); Store.remove(id); Store.media.delChat(id);
     if (S.chat && S.chat.id === id) { var next = Store.list()[0]; next ? openChat(next.id) : newChat(); } else renderList();
     storageInfo();
   }
@@ -226,13 +233,30 @@
     d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
     fillBody($(".g-body", d), m, true); return d;
   }
+  var urls = {};
+  function mediaUrl(chatId, id) {
+    var k = chatId + "/" + id; if (urls[k]) return Promise.resolve(urls[k]);
+    return Store.media.get(chatId, id).then(function (b) { return b ? (urls[k] = URL.createObjectURL(b)) : null; });
+  }
+  /** Fills in the pictures and audio of a message from the media store: the original files, shown at full quality. */
+  function hydrate(body) {
+    var chatId = S.chat.id;
+    $$("[data-mid]", body).forEach(function (n) {
+      mediaUrl(chatId, n.dataset.mid).then(function (u) {
+        if (!u) { n.outerHTML = '<span class="g-chip"><i class="bi bi-image"></i> attachment<small>not available</small></span>'; return; }
+        if (n.tagName === "AUDIO") n.src = u; else $("img", n).src = u;
+      });
+    });
+  }
   function fillBody(body, m, final) {
     if (m.role === "user") {
+      var tip = function (md) { return (md.w ? md.w + "×" + md.h + " · " : "") + (window.NanoMedia ? NanoMedia.bytes(md.size || 0) : ""); };
       var media = (m.images || []).map(function (u) { return '<button type="button" class="g-pic" data-zoom="' + u + '" aria-label="View attached image"><img alt="Attached image" src="' + u + '"></button>'; }).join("") +
-        (m.audio ? (m._audio ? '<audio class="g-aud" controls src="' + m._audio + '"></audio>' : '<span class="g-chip"><i class="bi bi-soundwave"></i> audio clip<small>not restored</small></span>') : "") +
+        (m.media || []).map(function (md) { return md.kind === "image" ? '<button type="button" class="g-pic" data-mid="' + md.id + '" title="' + tip(md) + '" aria-label="View attached image"><img alt="Attached image"></button>' : '<audio class="g-aud" controls data-mid="' + md.id + '"></audio>'; }).join("") +
+        (m.audio && !(m.media || []).length ? '<span class="g-chip"><i class="bi bi-soundwave"></i> audio clip<small>not restored</small></span>' : "") +
         (m.files || []).map(function (f) { return '<span class="g-chip"><i class="bi bi-file-earmark-text"></i> ' + esc(f.name) + "<small>" + (window.NanoMedia ? NanoMedia.bytes(f.size) : "") + "</small></span>"; }).join("");
       body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
-      return;
+      hydrate(body); return;
     }
     var html = m.json ? Md.code("json", m.json) : Md.render(m.text || "");
     if (final) {
@@ -318,10 +342,15 @@
       }
 
       var empty = $(".g-empty", ui.log); if (empty) empty.remove();
-      var images = []; for (var i = 0; i < atts.length; i++) if (atts[i].kind === "image") images.push(await thumb(atts[i].blob));
-      var firstAudio = atts.filter(function (a) { return a.kind === "audio"; })[0];
-      var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", images: images.filter(Boolean), audio: !!firstAudio, files: fileAtts.map(function (f) { return { name: f.name, size: f.size, text: f.text, truncated: f.truncated }; }) };
-      if (firstAudio) Object.defineProperty(um, "_audio", { value: firstAudio.url, enumerable: false });   // lives only for this page view
+      // Keep the originals exactly as attached (or as cropped / trimmed): no thumbnails, no re-encoding, so they can be
+      // shown at full quality and re-sent to the model whenever the chat is reopened.
+      var media = [];
+      for (var ai = 0; ai < atts.length; ai++) {
+        var at = atts[ai]; if (at.kind === "file") continue;
+        var mid = Store.uid(); await Store.media.put(chat.id, mid, at.blob);
+        media.push({ id: mid, kind: at.kind, name: at.name, w: at.w, h: at.h, size: at.blob.size, type: at.blob.type });
+      }
+      var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", media: media, files: fileAtts.map(function (f) { return { name: f.name, size: f.size, text: f.text, truncated: f.truncated }; }) };
       if (!opts.retry) { chat.messages.push(um); } else um = opts.retry;
       ui.log.appendChild(msgNode(um, chat.messages.indexOf(um)));
       var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">nano</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
@@ -417,7 +446,7 @@
   async function branch() {
     var chat = S.chat; if (!chat.messages.length) { toast("Nothing to branch yet."); return; }
     save(chat); var copy_ = JSON.parse(JSON.stringify(chat)); copy_.id = Store.uid(); copy_.title = "Branch of " + chat.title; copy_.titleAuto = false; copy_.created = Date.now(); copy_.pinned = false;
-    var s = liveOf(chat); Store.save(copy_);
+    var s = liveOf(chat); Store.save(copy_); await Store.media.copy(chat.id, copy_.id, chat.messages.reduce(function (a, m) { return a.concat((m.media || []).map(function (x) { return x.id; })); }, []));
     if (s && typeof s.clone === "function") { try { var c = await s.clone(); S.live.set(copy_.id, { session: c, sig: sigOf(copy_) }); } catch (e) {} }
     toast(s && typeof s.clone === "function" ? "Branched with session.clone()." : "Branched."); openChat(copy_.id);
   }
@@ -466,7 +495,7 @@
     var c = el("div", "g-att " + a.kind), rm = '<button type="button" class="g-att-x" data-a="rm" aria-label="Remove ' + esc(a.name || "attachment") + '"><i class="bi bi-x"></i></button>';
     if (a.kind === "image") {
       c.innerHTML = '<button type="button" class="g-att-img" data-a="crop" aria-label="Crop image"><img alt="" src="' + a.url + '"><span class="g-att-over"><i class="bi bi-crop"></i> crop</span></button>' + rm +
-        '<div class="g-att-meta"><b>' + (a.edited ? "cropped" : "image") + "</b><span>" + (a.w ? a.w + "×" + a.h + " · " : "") + (NM ? NM.bytes(a.blob.size) : "") + "</span></div>" + (a.edited ? '<button type="button" class="g-att-undo" data-a="undo" title="Restore the original">undo</button>' : "");
+        '<div class="g-att-meta"><b>' + (a.edited ? "cropped" : "original") + "</b><span>" + (a.w ? a.w + "×" + a.h + " · " : "") + (NM ? NM.bytes(a.blob.size) : "") + "</span></div>" + (a.edited ? '<button type="button" class="g-att-undo" data-a="undo" title="Restore the original">undo</button>' : "");
     } else if (a.kind === "audio") {
       c.innerHTML = '<button type="button" class="g-att-play" data-a="play" aria-label="Play"><i class="bi bi-play-fill"></i></button><div class="g-att-wave">' + waveSvg(a.peaks) + '<audio src="' + a.url + '" preload="metadata"></audio></div>' + rm +
         '<div class="g-att-meta"><b>' + (a.edited ? "trimmed clip" : "audio") + "</b><span>" + (a.duration ? NM.time(a.duration) + " · " : "") + (NM ? NM.bytes(a.blob.size) : "") + '</span></div><button type="button" class="g-att-trim" data-a="trim"><i class="bi bi-scissors"></i> trim</button>' + (a.edited ? '<button type="button" class="g-att-undo" data-a="undo" title="Restore the original">undo</button>' : "");
@@ -618,6 +647,7 @@
     main.addEventListener("drop", function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dropEl.classList.remove("on"); if (S.ready) addAtt(e.dataTransfer.files); });
     ui.log.addEventListener("click", function (e) {
       var z = e.target.closest("[data-zoom]"); if (z) { zoom(z.dataset.zoom); return; }
+      var zm = e.target.closest(".g-pic[data-mid]"); if (zm) { mediaUrl(S.chat.id, zm.dataset.mid).then(function (u) { if (u) zoom(u); }); return; }
       var b = e.target.closest(".g-copy");
       if (b) { copy($("code", b.closest(".g-code")).textContent, function () { b.textContent = "copied"; setTimeout(function () { b.textContent = "copy"; }, 1500); }); return; }
       var cm = e.target.closest(".g-copy-msg"); if (cm) { var i = +cm.closest(".g-msg").dataset.i, m = S.chat.messages[i]; copy(m ? (m.json || m.text) : cm.closest(".g-body").innerText, function () { cm.innerHTML = '<i class="bi bi-check2"></i> copied'; }); return; }
@@ -640,7 +670,7 @@
     var clr = $("#g-clear"), armed = 0;
     clr.addEventListener("click", function () {
       if (!armed) { armed = 1; clr.textContent = "click again to erase all"; setTimeout(function () { armed = 0; clr.textContent = "erase all"; }, 3000); return; }
-      armed = 0; clr.textContent = "erase all"; S.live.forEach(function (v, id) { drop(id); }); Store.clear(); newChat(); renderList(); storageInfo(); toast("All chats erased.");
+      armed = 0; clr.textContent = "erase all"; S.live.forEach(function (v, id) { drop(id); }); Store.clear(); Store.media.clear(); newChat(); renderList(); storageInfo(); toast("All chats erased.");
     });
   }
   function regenerate() {
