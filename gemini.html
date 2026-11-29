@@ -16,8 +16,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/css/site.css" rel="stylesheet">
-<link href="/css/gemini.css" rel="stylesheet">
+<link href="/css/site.css?v=20261129151222" rel="stylesheet">
+<link href="/css/gemini.css?v=20261129151222" rel="stylesheet">
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','340538219001765');fbq('track','PageView');
@@ -29,33 +29,77 @@ fbq('init','340538219001765');fbq('track','PageView');
 <body>
 <header class="nav"><div class="wrap nav-in">
   <a class="prompt" href="/" aria-label="Home"><b>will@wdmvii</b><span class="path">:~/gemini</span><span class="cursor" aria-hidden="true"></span></a>
-  <nav class="links" id="links" aria-label="Main"><a href="/">home</a><a href="/resume">resume</a><a href="/projects">projects</a><a href="/photography">photo</a><a href="/team">team</a><a href="/contact">contact</a></nav>
+  <nav class="links" id="links" aria-label="Main"><a href="/">home</a><a href="/resume">resume</a><a href="/projects">projects</a><a href="/photography">photo</a><a href="/gemini" aria-current="page">ai</a><a href="/team">team</a><a href="/contact">contact</a></nav>
   <button class="kbtn" data-pal type="button" aria-label="Open command palette"><i class="bi bi-search"></i><span>search</span><kbd>⌘K</kbd></button>
   <button class="ibtn" id="theme-btn" type="button" aria-label="Toggle theme"></button>
   <button class="ibtn menu-btn" id="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="links"><i class="bi bi-list"></i></button>
 </div></header>
 <main>
 
-<div class="wrap page-head"><span class="tag" id="g-badge"><i class="dot"></i> checking your browser…</span><h1 style="margin-top:14px">gemini nano</h1><p>Chat with the model built into Chrome. It runs on your device through the <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener">Prompt API</a> — nothing you type is sent anywhere.</p></div>
-<section class="section" style="border:0;padding-top:8px"><div class="wrap g-shell">
-<aside class="g-side">
-  <div class="card pad"><h2 class="g-h">persona</h2><div id="g-personas" role="radiogroup" aria-label="Persona"></div></div>
-  <div class="card pad"><h2 class="g-h">context</h2><div class="g-meter"><i id="g-meter-bar"></i></div><div class="mono muted" id="g-meter-txt">—</div><button class="btn btn-sm" id="g-new" type="button"><i class="bi bi-arrow-repeat"></i> new chat</button></div>
-  <div class="card pad"><h2 class="g-h">diagnostics</h2><ul id="g-diag" class="g-diag"></ul></div>
+<div class="wrap page-head"><span class="tag" id="g-badge"><i class="dot"></i> checking your browser…</span><h1 style="margin-top:14px">gemini nano</h1><p>A workbench for the model built into Chrome, via the <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener">Prompt API</a>. Saved chats with their own context budgets, automatic compaction, structured output, images and audio — all on-device, nothing sent anywhere.</p></div>
+<section class="section" style="border:0;padding-top:8px"><div class="wrap">
+<div class="g-app card">
+<aside class="g-hist" id="g-hist" aria-label="Chat history">
+  <div class="g-hist-top"><button class="btn btn-p btn-sm" id="g-newchat" type="button"><i class="bi bi-plus-lg"></i> new chat</button><input id="g-search" type="search" placeholder="search chats…" aria-label="Search chats"></div>
+  <div class="g-list" id="g-list"></div>
+  <div class="g-hist-foot"><span id="g-store">—</span><div class="row"><button class="g-link" id="g-export-all" type="button">export</button><button class="g-link" id="g-import-btn" type="button">import</button><button class="g-link" id="g-clear" type="button">erase all</button></div><input type="file" id="g-import" accept="application/json" hidden></div>
 </aside>
-<div class="g-main card">
-  <div id="g-gate"><div class="g-state"><div class="g-spin"></div><h2>Checking your browser…</h2><noscript><p class="muted">This page needs JavaScript.</p></noscript></div></div>
-  <div class="g-log" id="g-log" role="log" aria-live="polite" hidden></div>
-  <form class="g-form" id="g-form" hidden>
+<div class="g-main">
+  <div class="g-head">
+    <button class="ibtn g-mobile-only" id="g-btn-hist" type="button" aria-label="Chats"><i class="bi bi-chat-left-text"></i></button>
+    <input class="g-title" id="g-title" aria-label="Chat title" value="New chat" maxlength="60">
+    <div class="g-chips" id="g-chips"></div>
+    <button class="ibtn" id="g-btn-branch" type="button" aria-label="Branch this chat" title="Branch (session.clone)"><i class="bi bi-diagram-2"></i></button>
+    <button class="ibtn" id="g-btn-md" type="button" aria-label="Export as Markdown" title="Export Markdown"><i class="bi bi-download"></i></button>
+    <button class="ibtn" id="g-btn-set" type="button" aria-label="Settings" title="Settings"><i class="bi bi-sliders"></i></button>
+  </div>
+  <div class="g-banner" id="g-banner"><div class="g-spin"></div><div><b>Checking your browser…</b></div></div>
+  <div class="g-log" id="g-log" role="log" aria-live="polite"></div>
+  <form class="g-form" id="g-form">
     <div class="g-atts" id="g-atts" hidden></div>
     <div class="g-row">
-      <button type="button" class="ibtn" id="g-attach" hidden aria-label="Attach an image"><i class="bi bi-image"></i></button><input type="file" id="g-file" accept="image/*" multiple hidden>
+      <button type="button" class="ibtn" id="g-attach" hidden aria-label="Attach an image or audio"><i class="bi bi-paperclip"></i></button>
+      <button type="button" class="ibtn" id="g-mic" hidden aria-label="Record audio"><i class="bi bi-mic"></i></button><input type="file" id="g-file" multiple hidden>
       <textarea id="g-input" rows="1" placeholder="Ask anything…" aria-label="Message"></textarea>
       <button class="btn btn-p" id="g-send" type="submit" aria-label="Send"><i class="bi bi-arrow-up"></i></button>
     </div>
-    <div class="g-hint mono muted">↵ send · shift+↵ newline · esc stop · runs locally</div>
+    <div class="g-hint" id="g-hint">↵ send · shift+↵ newline · esc stop · runs locally</div>
   </form>
   <div class="g-toast" id="g-toast" role="status"></div>
+</div>
+<aside class="g-panel" id="g-panel" aria-label="Chat settings">
+  <details open><summary><i class="bi bi-speedometer2"></i> context</summary><div class="g-sec">
+    <div><div class="g-meter"><i id="g-meter-bar"></i></div><div id="g-meter-txt" style="margin-top:6px">—</div></div>
+    <label class="g-lbl"><span>Context budget <b id="s-budget-v"></b></span><input type="range" id="s-budget" min="512" max="6144" step="128"></label>
+    <label class="g-lbl"><span>Compact at <b id="s-compact-at-v"></b></span><input type="range" id="s-compact-at" min="40" max="95" step="5"></label>
+    <label class="g-lbl"><span>Keep verbatim <b id="s-keep-v"></b></span><input type="range" id="s-keep" min="1" max="6" step="1"></label>
+    <label class="g-sw"><input type="checkbox" id="s-auto"> auto-compact when the threshold is reached</label>
+    <button class="btn btn-sm" id="g-compact-now" type="button"><i class="bi bi-archive"></i> compact now</button>
+    <p class="g-note">Each chat has its own budget. Compaction folds older messages into a short summary that lives in the system prompt and keeps the latest exchanges word-for-word.</p>
+    <label class="g-lbl"><span>Add to context (session.append) </span><textarea id="s-append" placeholder="Paste notes or a document the model should know…"></textarea></label>
+    <button class="btn btn-sm" id="g-append-btn" type="button"><i class="bi bi-plus-square"></i> append</button>
+  </div></details>
+  <details><summary><i class="bi bi-person-gear"></i> model</summary><div class="g-sec">
+    <div id="s-personas"></div>
+    <label class="g-lbl"><span>System prompt</span><textarea id="s-system" rows="5"></textarea></label>
+    <label class="g-lbl"><span>Input language</span><select id="s-lang-in"></select></label>
+    <label class="g-lbl"><span>Output language</span><select id="s-lang-out"></select></label>
+    <label class="g-lbl"><span>Sampling mode</span><select id="s-sampling"><option value="">default</option></select></label><p class="g-note" id="s-sampling-note"></p>
+    <div id="s-params" hidden class="g-sec" style="padding:0"><label class="g-lbl"><span>topK <b id="s-topk-v"></b></span><input type="range" id="s-topk" min="1" max="128" step="1"></label><label class="g-lbl"><span>temperature <b id="s-temp-v"></b></span><input type="range" id="s-temp" min="0" max="2" step="0.05"></label></div>
+    <label class="g-sw"><input type="checkbox" id="s-stream"> stream replies (promptStreaming)</label>
+  </div></details>
+  <details><summary><i class="bi bi-braces"></i> output</summary><div class="g-sec">
+    <label class="g-lbl"><span>Structured output</span><select id="s-c-mode"><option value="none">off</option><option value="schema">JSON Schema</option><option value="regex">RegExp</option></select></label>
+    <label class="g-lbl" id="s-c-preset-box"><span>Preset</span><select id="s-c-preset"></select></label>
+    <textarea id="s-c-text" rows="9" spellcheck="false" aria-label="Constraint"></textarea><div id="s-c-status" class="g-note"></div>
+    <label class="g-sw" id="s-c-omit-box"><input type="checkbox" id="s-c-omit"> omitResponseConstraintInput</label>
+    <label class="g-lbl"><span>Prefill the reply (prefix: true)</span><input type="text" id="s-prefill" placeholder='e.g. ```json'></label>
+    <p class="g-note">The constraint is sent with every message in this chat. Its schema counts toward the context window unless omitted.</p>
+  </div></details>
+  <details><summary><i class="bi bi-activity"></i> diagnostics</summary><div class="g-sec"><ul id="g-diag" class="g-diag"></ul><button class="btn btn-sm" id="g-recheck" type="button"><i class="bi bi-arrow-repeat"></i> re-check</button></div></details>
+  <details><summary><i class="bi bi-window-stack"></i> embed &amp; share</summary><div class="g-sec"><p class="g-note">Drop this chat into another page. <code>?embed=1</code> hides the site chrome; <code>persona</code>, <code>q</code>, <code>send=1</code> and <code>chat=new</code> work too. Cross-origin frames need <code>allow="language-model"</code>.</p><div class="g-code-sm" id="s-share"></div><button class="btn btn-sm" id="g-copy-share" type="button"><i class="bi bi-clipboard"></i> copy embed code</button></div></details>
+</aside>
+<div class="g-scrim" id="g-scrim"></div>
 </div>
 </div></section>
 
@@ -64,9 +108,9 @@ fbq('init','340538219001765');fbq('track','PageView');
   <span>© 2026 Will Mercer · Hammond, LA · made with 💖 by VII</span>
   <span><a href="https://status.wdmvii.com" target="_blank" rel="noopener">status</a> · <a href="https://blog.wdmvii.com" target="_blank" rel="noopener">blog</a> · <a href="https://github.com/r0aringthunder" target="_blank" rel="noopener">github</a> · press <kbd>/</kbd> to search</span>
 </div></footer>
-<script src="/js/site.js"></script>
-<script src="/js/gallery.js" defer></script>
-<script src="/js/posthog.js"></script>
-<script src="/js/gemini.js" defer></script>
+<script src="/js/site.js?v=20261129151222"></script>
+<script src="/js/gallery.js?v=20261129151222" defer></script>
+<script src="/js/posthog.js?v=20261129151222"></script>
+<script src="/js/gemini-store.js?v=20261129151222"></script><script src="/js/gemini-md.js?v=20261129151222"></script><script src="/js/gemini.js?v=20261129151222" defer></script>
 </body>
 </html>

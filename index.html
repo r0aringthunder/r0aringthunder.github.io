@@ -16,7 +16,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/css/site.css" rel="stylesheet">
+<link href="/css/site.css?v=20261129151222" rel="stylesheet">
 
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
@@ -29,7 +29,7 @@ fbq('init','340538219001765');fbq('track','PageView');
 <body>
 <header class="nav"><div class="wrap nav-in">
   <a class="prompt" href="/" aria-label="Home"><b>will@wdmvii</b><span class="path">:~/home</span><span class="cursor" aria-hidden="true"></span></a>
-  <nav class="links" id="links" aria-label="Main"><a href="/" aria-current="page">home</a><a href="/resume">resume</a><a href="/projects">projects</a><a href="/photography">photo</a><a href="/team">team</a><a href="/contact">contact</a></nav>
+  <nav class="links" id="links" aria-label="Main"><a href="/" aria-current="page">home</a><a href="/resume">resume</a><a href="/projects">projects</a><a href="/photography">photo</a><a href="/gemini">ai</a><a href="/team">team</a><a href="/contact">contact</a></nav>
   <button class="kbtn" data-pal type="button" aria-label="Open command palette"><i class="bi bi-search"></i><span>search</span><kbd>⌘K</kbd></button>
   <button class="ibtn" id="theme-btn" type="button" aria-label="Toggle theme"></button>
   <button class="ibtn menu-btn" id="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="links"><i class="bi bi-list"></i></button>
@@ -80,6 +80,14 @@ fbq('init','340538219001765');fbq('track','PageView');
 </div></section>
 
 <section class="section"><div class="wrap">
+  <a class="card pad hov rv" href="/gemini" style="display:grid;grid-template-columns:auto 1fr auto;gap:20px;align-items:center">
+    <span class="g-orb-sm" aria-hidden="true"></span>
+    <div><div class="mono acc" style="font-size:12px">lab · on-device AI</div><h3 style="font-size:20px;margin:6px 0">Gemini Nano workbench</h3><p class="muted">Chat with the model built into Chrome — saved chats, per-chat context budgets, auto-compaction, structured output, images and audio. Nothing leaves your machine.</p></div>
+    <span class="btn btn-p">open /gemini →</span>
+  </a>
+</div></section>
+
+<section class="section"><div class="wrap">
   <div class="sec-head rv"><div><h2>contact sheet</h2><p>A few frames. The real portfolio lives at southshore.photo.</p></div><a class="btn btn-sm" href="/photography">photography →</a></div>
   <div class="sheet rv" data-portfolio data-per="8" data-mode="link"><div class="sheet-head"><span>SOUTHSHORE.PHOTO · CONTACT SHEET</span><span data-count>8 FRAMES</span></div>
 <div class="sheet-grid"><button class="fr" type="button" data-src="/assets/team/profile.webp" data-title="Portrait — Will" data-n="01" data-note="Self-portrait in front of the bokeh wall." aria-label="Open Portrait — Will"><img src="/assets/team/profile.webp" alt="Portrait — Will" loading="lazy"><span class="n">01A</span></button><button class="fr" type="button" data-src="/assets/team/sage.png" data-title="Sage" data-n="02" data-note="Chief JOY Officer, caught mid-mischief." aria-label="Open Sage"><img src="/assets/team/sage.png" alt="Sage" loading="lazy"><span class="n">02A</span></button><button class="fr" type="button" data-src="/assets/team/luna.png" data-title="Luna" data-n="03" data-note="Chief Fur-nancial Officer, auditing the treat budget." aria-label="Open Luna"><img src="/assets/team/luna.png" alt="Luna" loading="lazy"><span class="n">03A</span></button><button class="fr" type="button" data-src="/assets/team/kush.png" data-title="Kush" data-n="04" data-note="Chief Information Security Officer on patrol." aria-label="Open Kush"><img src="/assets/team/kush.png" alt="Kush" loading="lazy"><span class="n">04A</span></button><a class="fr empty" href="https://southshore.photo" target="_blank" rel="noopener" aria-label="More at southshore.photo"><span>unexposed</span><span class="n">05A</span></a><a class="fr empty" href="https://southshore.photo" target="_blank" rel="noopener" aria-label="More at southshore.photo"><span>unexposed</span><span class="n">06A</span></a><a class="fr empty" href="https://southshore.photo" target="_blank" rel="noopener" aria-label="More at southshore.photo"><span>unexposed</span><span class="n">07A</span></a><a class="fr empty" href="https://southshore.photo" target="_blank" rel="noopener" aria-label="More at southshore.photo"><span>unexposed</span><span class="n">08A</span></a></div><div class="sheet-foot"><span data-hint>Click a frame to inspect</span><span style="display:flex;gap:10px;align-items:center"><a class="btn btn-sm" href="/photography" data-more-btn hidden>view more →</a><a href="https://southshore.photo" target="_blank" rel="noopener" style="color:#ffb347">southshore.photo ↗</a></span></div></div>
@@ -104,9 +112,9 @@ fbq('init','340538219001765');fbq('track','PageView');
   <span>© 2026 Will Mercer · Hammond, LA · made with 💖 by VII</span>
   <span><a href="https://status.wdmvii.com" target="_blank" rel="noopener">status</a> · <a href="https://blog.wdmvii.com" target="_blank" rel="noopener">blog</a> · <a href="https://github.com/r0aringthunder" target="_blank" rel="noopener">github</a> · press <kbd>/</kbd> to search</span>
 </div></footer>
-<script src="/js/site.js"></script>
-<script src="/js/gallery.js" defer></script>
-<script src="/js/posthog.js"></script>
+<script src="/js/site.js?v=20261129151222"></script>
+<script src="/js/gallery.js?v=20261129151222" defer></script>
+<script src="/js/posthog.js?v=20261129151222"></script>
 
 </body>
 </html>

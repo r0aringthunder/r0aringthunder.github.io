@@ -1,13 +1,24 @@
-/* Gemini Nano chat — Chrome's built-in Prompt API (the `LanguageModel` global).
+/* Gemini Nano workbench — everything Chrome's built-in Prompt API (`LanguageModel`) offers, on-device.
    https://developer.chrome.com/docs/ai/prompt-api
-   Runs entirely on-device: streaming replies, download progress, image input when the model supports it,
-   personas, a context meter and a diagnostics panel that explains exactly why it can't run when it can't. */
+
+   - availability() / create() with download progress and abort
+   - initialPrompts (system prompt + replayed history), expectedInputs/Outputs (languages, image, audio)
+   - prompt() and promptStreaming(), append(), measureContextUsage(), contextUsage / contextWindow, contextoverflow
+   - clone() (branch a chat), destroy(), AbortSignal everywhere
+   - responseConstraint (JSON Schema or RegExp) + omitResponseConstraintInput, assistant prefill (prefix: true)
+   - samplingMode (web) and topK / temperature via params() (extensions), shown when the browser supports them
+   - multimodal input: images and audio (file or microphone)
+   On top: localStorage chat history with a separate context budget per chat, and auto/manual compaction. */
 (function () {
   "use strict";
+  var Store = window.GStore, Md = window.GMd;
   var $ = function (s, c) { return (c || document).querySelector(s); };
-  var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
-  var IMG = { expectedInputs: [{ type: "text", languages: ["en"] }, { type: "image" }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
+  var $$ = function (s, c) { return [].slice.call((c || document).querySelectorAll(s)); };
+  var esc = Md.esc;
+  if (!$("#g-log")) return;
 
+  var LANGS = [["en", "English"], ["ja", "日本語"], ["es", "Español"], ["de", "Deutsch"], ["fr", "Français"]];
+  var SAMPLING = ["most-predictable", "predictable", "slightly-predictable", "balanced", "slightly-creative", "creative", "most-creative"];
   var PERSONAS = [
     { id: "assistant", name: "Assistant", icon: "stars", system: "You are a concise, friendly assistant running on-device in the user's browser. Answer clearly and directly. Use Markdown, and fenced code blocks for code.",
       ideas: ["Explain how DNS works like I'm new to it", "Give me 5 names for a photography studio", "Summarize the pros and cons of SQLite vs Postgres"] },
@@ -18,225 +29,588 @@
     { id: "qa", name: "QA analyst", icon: "bug", system: "You are a meticulous mobile QA analyst. Turn feature descriptions into clear test cases (preconditions, steps, expected result) and turn vague bug reports into precise ones. Use tables or numbered lists. Call out edge cases.",
       ideas: ["Write test cases for a login screen with biometric fallback", "Turn this into a bug report: app crashes sometimes when I rotate", "List edge cases for an image upload flow on mobile"] }
   ];
+  var PRESETS = {
+    schema: [
+      ["Yes / no", { type: "boolean" }],
+      ["Sentiment", { type: "object", properties: { sentiment: { enum: ["positive", "neutral", "negative"] }, confidence: { type: "number" }, reason: { type: "string" } }, required: ["sentiment", "confidence", "reason"], additionalProperties: false }],
+      ["Tags", { type: "object", properties: { tags: { type: "array", items: { type: "string" }, maxItems: 5 } }, required: ["tags"], additionalProperties: false }],
+      ["Test case", { type: "object", properties: { title: { type: "string" }, preconditions: { type: "array", items: { type: "string" } }, steps: { type: "array", items: { type: "string" } }, expected: { type: "string" } }, required: ["title", "steps", "expected"], additionalProperties: false }]
+    ],
+    regex: [["Email", "[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}"], ["ISO date", "\\d{4}-\\d{2}-\\d{2}"], ["Hex colour", "#[0-9a-fA-F]{6}"]]
+  };
 
-  var S = { session: null, persona: PERSONAS[0], imgOK: false, busy: false, ctl: null, atts: [], avail: "unknown", started: false };
-  var log = $("#g-log"), gateEl = $("#g-gate"), form = $("#g-form"), input = $("#g-input"), sendBtn = $("#g-send"), attBox = $("#g-atts"),
-      attachBtn = $("#g-attach"), fileInput = $("#g-file"), badge = $("#g-badge"), toastEl = $("#g-toast");
-  if (!log) return;
+  /* ---------- state ---------- */
+  var caps = { api: false, avail: "unknown", img: false, audio: false, params: null, sampling: null, win: 0, measure: false };
+  var S = { chat: null, live: new Map(), busy: false, ctl: null, atts: [], ready: false, rec: null, createCtl: null, panelTab: null };
+  var ui = {};
+  ["log", "form", "input", "send", "atts", "attach", "mic", "file", "banner", "title", "chips", "hint", "list", "search", "toast", "panel", "hist"].forEach(function (k) { ui[k] = $("#g-" + k); });
 
   /* ---------- helpers ---------- */
-  function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
-  var toastT; function toast(msg) { toastEl.textContent = msg; toastEl.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(function () { toastEl.classList.remove("show"); }, 3200); }
+  var toastT;
+  function toast(msg, action) {
+    ui.toast.innerHTML = esc(msg) + (action ? ' <button type="button">' + esc(action.label) + "</button>" : "");
+    if (action) $("button", ui.toast).addEventListener("click", function () { ui.toast.classList.remove("show"); action.run(); });
+    ui.toast.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(function () { ui.toast.classList.remove("show"); }, action ? 7000 : 3200);
+  }
   function copy(text, done) { try { navigator.clipboard.writeText(text).then(done, function () {}); } catch (e) {} }
-  function atBottom() { return log.scrollHeight - log.scrollTop - log.clientHeight < 80; }
-  function toBottom() { log.scrollTop = log.scrollHeight; }
-
-  /* ---------- tiny, safe Markdown ---------- */
-  function inline(s) {
-    s = esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>").replace(/(^|[^*])\*([^*\s][^*\n]*)\*/g, "$1<em>$2</em>");
-    return s;
+  function fmt(n) { return Math.round(n).toLocaleString(); }
+  function ago(t) {
+    var s = (Date.now() - t) / 1000; if (s < 60) return "now"; if (s < 3600) return Math.floor(s / 60) + "m"; if (s < 86400) return Math.floor(s / 3600) + "h"; return Math.floor(s / 86400) + "d";
   }
-  function block(text) {
-    var out = [], para = [], list = null;
-    function fp() { if (para.length) { out.push("<p>" + inline(para.join("\n")).replace(/\n/g, "<br>") + "</p>"); para = []; } }
-    function fl() { if (list) { out.push("<" + list.t + ">" + list.items.join("") + "</" + list.t + ">"); list = null; } }
-    text.split("\n").forEach(function (line) {
-      var h = /^(#{1,4})\s+(.*)/.exec(line), ul = /^\s*[-*•]\s+(.*)/.exec(line), ol = /^\s*\d+[.)]\s+(.*)/.exec(line);
-      if (h) { fp(); fl(); out.push('<h4 class="g-h' + h[1].length + '">' + inline(h[2]) + "</h4>"); }
-      else if (ul || ol) { fp(); var t = ul ? "ul" : "ol"; if (list && list.t !== t) fl(); list = list || { t: t, items: [] }; list.items.push("<li>" + inline((ul || ol)[1]) + "</li>"); }
-      else if (!line.trim()) { fp(); fl(); }
-      else { fl(); para.push(line); }
-    });
-    fp(); fl(); return out.join("");
-  }
-  function code(lang, body) {
-    return '<div class="g-code"><div class="g-code-h"><span>' + esc(lang || "text") + '</span><button type="button" class="g-copy">copy</button></div><pre><code>' + esc(body.replace(/\n$/, "")) + "</code></pre></div>";
-  }
-  function md(src) {
-    var out = "", last = 0, re = /```([\w+#.-]*)[ \t]*\n?([\s\S]*?)(```|$)/g, m;
-    while ((m = re.exec(src))) { out += block(src.slice(last, m.index)) + code(m[1], m[2]); last = re.lastIndex; }
-    return out + block(src.slice(last));
-  }
+  function atBottom() { return ui.log.scrollHeight - ui.log.scrollTop - ui.log.clientHeight < 90; }
+  function toBottom() { ui.log.scrollTop = ui.log.scrollHeight; }
+  function persona(id) { return PERSONAS.filter(function (p) { return p.id === id; })[0] || null; }
+  function dl(name, text, type) { var a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
+  function save(chat) { if (!Store.save(chat || S.chat)) storageWarn(); renderList(); storageInfo(); }
+  var warned = false;
+  function storageWarn() { if (!warned) { warned = true; toast("Browser storage is full or blocked — this chat is kept in memory only. Export it to keep it."); } }
 
   /* ---------- diagnostics ---------- */
   var diagEl = $("#g-diag"), diagRows = {};
   function diag(key, label, value, state) {
-    var row = diagRows[key];
-    if (!row) { row = diagRows[key] = el("li"); diagEl.appendChild(row); }
-    row.className = state || ""; row.innerHTML = '<i class="bi bi-' + (state === "ok" ? "check-circle-fill" : state === "bad" ? "x-circle-fill" : state === "warn" ? "exclamation-circle-fill" : "circle") + '"></i><span>' + esc(label) + "</span><b>" + esc(value) + "</b>";
+    var row = diagRows[key] || (diagRows[key] = diagEl.appendChild(el("li")));
+    row.className = state || "";
+    row.innerHTML = '<i class="bi bi-' + (state === "ok" ? "check-circle-fill" : state === "bad" ? "x-circle-fill" : state === "warn" ? "exclamation-circle-fill" : "circle") + '"></i><span>' + esc(label) + "</span><b>" + esc(value) + "</b>";
   }
   function chromeVersion() {
-    try { var b = (navigator.userAgentData && navigator.userAgentData.brands || []).filter(function (x) { return /Google Chrome|Chromium/.test(x.brand) && x.brand !== "Not A;Brand"; }); if (b.length) return { name: b[0].brand, v: +b[0].version }; } catch (e) {}
+    try { var b = (navigator.userAgentData && navigator.userAgentData.brands || []).filter(function (x) { return /Google Chrome|Chromium/.test(x.brand) && x.brand !== "Not A;Brand"; }); if (b.length) return { name: b[0].brand.replace("Google ", ""), v: +b[0].version }; } catch (e) {}
     var m = /Chrome\/(\d+)/.exec(navigator.userAgent); return m ? { name: "Chrome", v: +m[1] } : null;
   }
-  function setBadge(text, state) { badge.className = "tag " + (state === "ok" ? "live" : ""); badge.innerHTML = '<i class="dot ' + (state === "ok" ? "on" : state === "bad" ? "off" : "") + '"></i> ' + esc(text); }
+  function setBadge(text, state) { var b = $("#g-badge"); if (!b) return; b.className = "tag " + (state === "ok" ? "live" : ""); b.innerHTML = '<i class="dot ' + (state === "ok" ? "on" : state === "bad" ? "off" : "") + '"></i> ' + esc(text); }
 
-  /* ---------- gate (everything that is not the chat) ---------- */
-  function gate(html) { gateEl.innerHTML = html; gateEl.hidden = false; log.hidden = true; form.hidden = true; }
-  function chat() { gateEl.hidden = true; log.hidden = false; form.hidden = false; }
-  function reqList() {
-    return '<ul class="g-req"><li><b>Desktop Chrome</b> — listed for version 148 on the web. Windows 10/11, macOS 13+, Linux, or ChromeOS on a Chromebook Plus. Not Android or iOS.</li>' +
-      "<li><b>Disk</b> — at least 22 GB free on the Chrome profile volume.</li><li><b>Hardware</b> — a GPU with more than 4 GB of VRAM, or 16 GB RAM and 4+ CPU cores.</li>" +
-      "<li><b>Network</b> — an unmetered connection for the one-time model download.</li></ul>";
+  /* ---------- model options ---------- */
+  function inputTypes(chat, withMedia) {
+    var langs = ["en"]; if (chat.langIn && chat.langIn !== "en") langs.push(chat.langIn);
+    var t = [{ type: "text", languages: langs }];
+    if (withMedia !== false) { if (caps.img) t.push({ type: "image" }); if (caps.audio) t.push({ type: "audio" }); }
+    return t;
   }
-  function helpBlock() {
-    return '<p class="muted">Already on Chrome? Paste these into the address bar:</p><div class="g-cmds">' +
-      '<button type="button" class="btn btn-sm" data-copy="chrome://on-device-internals"><i class="bi bi-clipboard"></i> chrome://on-device-internals</button>' +
-      '<button type="button" class="btn btn-sm" data-copy="chrome://flags/#prompt-api-for-gemini-nano"><i class="bi bi-clipboard"></i> chrome://flags/#prompt-api-for-gemini-nano</button>' +
-      '<button type="button" class="btn btn-sm" data-copy="chrome://flags/#optimization-guide-on-device-model"><i class="bi bi-clipboard"></i> …#optimization-guide-on-device-model</button></div>' +
-      '<p class="muted" style="margin-top:10px">The first shows the model status and size; flag names change between versions, so only touch them if the model never shows up. <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener">Read the Prompt API docs ↗</a></p>';
+  function baseOpts(chat) {
+    var st = chat.settings, o = { expectedInputs: inputTypes(chat), expectedOutputs: [{ type: "text", languages: [chat.langOut || "en"] }] };
+    if (st.samplingMode) o.samplingMode = st.samplingMode;
+    if (caps.params && st.topK != null && st.temperature != null) { o.topK = st.topK; o.temperature = st.temperature; }
+    return o;
   }
-
-  /* ---------- session ---------- */
-  function progress(loaded) {
-    var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), txt = $("#g-dl-txt");
-    if (bar) bar.style.width = (p * 100).toFixed(1) + "%"; if (txt) txt.textContent = (p * 100).toFixed(0) + "%";
+  function systemText(chat) {
+    var p = persona(chat.persona), base = chat.system || (p ? p.system : PERSONAS[0].system);
+    return chat.summary ? base + "\n\nSummary of the earlier part of this conversation (it already happened; treat it as memory):\n" + chat.summary : base;
   }
-  function meter() {
-    var s = S.session; if (!s) return;
-    var u = s.contextUsage != null ? s.contextUsage : s.inputUsage, w = s.contextWindow != null ? s.contextWindow : s.inputQuota;
-    if (u == null || !w) { $("#g-meter-txt").textContent = "—"; return; }
-    var p = Math.min(100, (u / w) * 100); $("#g-meter-bar").style.width = p + "%"; $("#g-meter-bar").parentNode.classList.toggle("hot", p > 80);
-    $("#g-meter-txt").textContent = u.toLocaleString() + " / " + w.toLocaleString() + " tokens";
-  }
-  async function newSession() {
-    if (S.session) { try { S.session.destroy(); } catch (e) {} S.session = null; }
-    var o = Object.assign({}, S.imgOK ? IMG : TXT, {
-      initialPrompts: [{ role: "system", content: S.persona.system }],
-      monitor: function (m) { m.addEventListener("downloadprogress", function (e) { progress(e.loaded); }); }
+  function history(chat) {
+    var out = [];
+    chat.messages.forEach(function (m) {
+      if (m.compacted || m.error || !m.text) return;
+      var extra = (m.images && m.images.length ? "\n[" + m.images.length + " image(s) were attached here; not restored]" : "") + (m.audio ? "\n[audio was attached here; not restored]" : "");
+      if (!out.length && m.role !== "user") return;
+      out.push({ role: m.role, content: m.text + extra });
     });
-    S.session = await LanguageModel.create(o);
-    S.session.addEventListener("contextoverflow", function () { toast("Context is full — the oldest messages were dropped."); });
-    meter();
+    return out;
   }
+  function sigOf(chat) { var st = chat.settings; return JSON.stringify([systemText(chat), chat.langIn, chat.langOut, st.samplingMode, st.topK, st.temperature, caps.img, caps.audio]); }
+  function effWin(chat, win) { var b = chat.settings.budget; return win ? (b ? Math.min(b, win) : win) : 0; }
+
+  function liveOf(chat) { var l = S.live.get(chat.id); return l && l.session; }
+  function drop(id) { var l = S.live.get(id); if (l) { try { l.session.destroy(); } catch (e) {} S.live.delete(id); } }
+  function evict(keepId) {
+    while (S.live.size >= 3) { var k = null; S.live.forEach(function (v, id) { if (k === null && id !== keepId) k = id; }); if (k === null) break; drop(k); }
+  }
+  async function ensureSession(chat, monitor) {
+    var sig = sigOf(chat), l = S.live.get(chat.id);
+    if (l && l.sig === sig) return l.session;
+    drop(chat.id); evict(chat.id);
+    var o = baseOpts(chat); o.initialPrompts = [{ role: "system", content: systemText(chat) }].concat(history(chat));
+    if (monitor) o.monitor = function (m) { m.addEventListener("downloadprogress", function (e) { monitor(e.loaded); }); };
+    if (S.createCtl) o.signal = S.createCtl.signal;
+    var session = await LanguageModel.create(o);
+    session.addEventListener("contextoverflow", function () {
+      chat.overflowed = true; toast("Context overflowed — Chrome dropped the oldest messages.", { label: "compact", run: function () { compact(chat); } });
+    });
+    S.live.set(chat.id, { session: session, sig: sig });
+    caps.win = session.contextWindow || caps.win; caps.measure = typeof session.measureContextUsage === "function" || typeof session.measureInputUsage === "function";
+    caps.sampling = "samplingMode" in session ? true : (caps.sampling === null ? false : caps.sampling);
+    syncUsage(chat, session); if (chat === S.chat) { drawMeters(); syncPanel(); }
+    return session;
+  }
+  function usageOf(s) { return s.contextUsage != null ? s.contextUsage : (s.inputUsage || 0); }
+  function windowOf(s) { return s.contextWindow != null ? s.contextWindow : (s.inputQuota || 0); }
+  function syncUsage(chat, s) { chat.usage = { used: usageOf(s), win: windowOf(s), eff: effWin(chat, windowOf(s)) }; }
+  async function measure(s, input, opts) {
+    try { var f = s.measureContextUsage || s.measureInputUsage; return f ? await f.call(s, input, opts) : null; } catch (e) { return null; }
+  }
+
+  /* ---------- sidebar ---------- */
+  function renderList() {
+    var q = (ui.search.value || "").toLowerCase(), items = Store.list().filter(function (c) { return !q || c.title.toLowerCase().indexOf(q) > -1; });
+    ui.list.innerHTML = "";
+    if (!items.length) ui.list.innerHTML = '<div class="g-none muted">' + (q ? "No chats match." : "No chats yet.") + "</div>";
+    items.forEach(function (c) {
+      var p = persona(c.persona), pct = c.eff ? Math.min(100, (c.used / c.eff) * 100) : 0;
+      var row = el("div", "g-chat" + (S.chat && c.id === S.chat.id ? " on" : ""),
+        '<button type="button" class="g-chat-main"><i class="bi bi-' + (p ? p.icon : "chat") + '"></i><span class="g-chat-t">' + esc(c.title) + '</span><small>' + ago(c.updated) + '</small></button>' +
+        '<div class="g-chat-meter' + (pct > 80 ? " hot" : "") + '" title="' + fmt(c.used || 0) + " / " + fmt(c.eff || 0) + ' tokens"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="g-chat-act"><button type="button" data-a="pin" aria-label="Pin" title="Pin"><i class="bi bi-pin' + (c.pinned ? "-fill" : "") + '"></i></button><button type="button" data-a="del" aria-label="Delete" title="Delete"><i class="bi bi-trash"></i></button></div>');
+      $(".g-chat-main", row).addEventListener("click", function () { openChat(c.id); closePanels(); });
+      $("[data-a=pin]", row).addEventListener("click", function () { var ch = Store.get(c.id); if (ch) { ch.pinned = !ch.pinned; Store.save(ch); if (S.chat && S.chat.id === ch.id) S.chat.pinned = ch.pinned; renderList(); } });
+      var del = $("[data-a=del]", row), armed = 0;
+      del.addEventListener("click", function () {
+        if (!armed) { armed = 1; del.innerHTML = '<i class="bi bi-trash-fill"></i> sure?'; del.classList.add("arm"); setTimeout(function () { armed = 0; del.classList.remove("arm"); del.innerHTML = '<i class="bi bi-trash"></i>'; }, 2500); return; }
+        removeChat(c.id);
+      });
+      ui.list.appendChild(row);
+    });
+  }
+  function storageInfo() {
+    var kb = Store.bytes() / 1024; $("#g-store").textContent = (kb < 1024 ? kb.toFixed(0) + " KB" : (kb / 1024).toFixed(1) + " MB") + " · " + Store.index().length + " chats" + (Store.persistent ? "" : " · memory only");
+  }
+  function removeChat(id) {
+    if (S.busy && S.chat.id === id && S.ctl) S.ctl.abort(); drop(id); Store.remove(id);
+    if (S.chat && S.chat.id === id) { var next = Store.list()[0]; next ? openChat(next.id) : newChat(); } else renderList();
+    storageInfo();
+  }
+
+  /* ---------- chats ---------- */
+  function newChat(over) {
+    var chat = Store.blank(over || {}); var pr = persona(chat.persona); if (pr && !chat.system) chat.system = "";
+    S.chat = chat; Store.save(chat); Store.setPref("last", chat.id); afterOpen(); return chat;
+  }
+  async function openChat(id) {
+    if (S.busy && S.ctl) S.ctl.abort();
+    var chat = Store.get(id); if (!chat) return newChat();
+    chat.settings = Object.assign(Store.blank().settings, chat.settings || {}); chat.usage = chat.usage || { used: 0, win: 0, eff: 0 };
+    S.chat = chat; Store.setPref("last", id); afterOpen();
+  }
+  async function afterOpen() {
+    S.atts = []; drawAtts(); renderChat(); syncPanel(); drawMeters(); renderList(); ui.title.value = S.chat.title;
+    if (S.ready) { try { await ensureSession(S.chat); drawMeters(); renderList(); } catch (e) { sessionError(e); } }
+    drawHint();
+  }
+  function setTitle(t, auto) { S.chat.title = (t || "New chat").slice(0, 60); S.chat.titleAuto = !!auto; ui.title.value = S.chat.title; save(); }
+
+  /* ---------- rendering ---------- */
   function emptyState() {
-    log.innerHTML = "";
-    var e = el("div", "g-empty", '<div class="g-orb"></div><h2>Gemini Nano <span class="acc">· ' + esc(S.persona.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Nothing you type leaves this tab.' + (S.imgOK ? " Attach a photo to ask about it." : "") + '</p><div class="g-ideas"></div>');
-    S.persona.ideas.forEach(function (t) { var b = el("button", "g-idea", esc(t)); b.type = "button"; b.addEventListener("click", function () { send(t); }); $(".g-ideas", e).appendChild(b); });
-    log.appendChild(e);
+    var p = persona(S.chat.persona) || PERSONAS[0];
+    var e = el("div", "g-empty", '<div class="g-orb"></div><h2>Gemini Nano <span class="acc">· ' + esc(p.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Chats are saved in this browser only.' + (caps.img ? " Attach photos" : "") + (caps.audio ? (caps.img ? " or record audio" : " Record audio") : "") + (caps.img || caps.audio ? " to ask about them." : "") + '</p><div class="g-ideas"></div>');
+    p.ideas.forEach(function (t) { var b = el("button", "g-idea", esc(t)); b.type = "button"; b.addEventListener("click", function () { send(t); }); $(".g-ideas", e).appendChild(b); });
+    ui.log.appendChild(e);
   }
-  async function start() {
-    try {
-      gate('<div class="g-state"><div class="g-spin"></div><h2>Loading the model…</h2><p class="muted" id="g-dl-line">Starting a session.</p><div class="g-dl"><i id="g-dl-bar"></i></div><div class="mono muted" id="g-dl-txt"></div></div>');
-      await newSession(); S.started = true; chat(); emptyState(); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); input.focus();
-    } catch (e) { fail(e); }
+  function msgNode(m, idx) {
+    var d = el("div", "g-msg " + (m.role === "user" ? "user" : "ai") + (m.kind === "context" ? " ctx" : "") + (m.error ? " err" : ""));
+    d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
+    fillBody($(".g-body", d), m, true); return d;
   }
-  function fail(e) {
-    var msg = (e && e.message) || String(e);
-    setBadge("error", "bad"); diag("model", "Model", (e && e.name) || "error", "bad");
-    gate('<div class="g-state"><i class="bi bi-exclamation-triangle g-ico"></i><h2>Couldn’t start the model</h2><p class="muted">' + esc(msg) + '</p><div class="g-cmds"><button class="btn btn-p" type="button" id="g-retry">try again</button></div></div>');
-    var r = $("#g-retry"); if (r) r.addEventListener("click", start);
+  function fillBody(body, m, final) {
+    if (m.role === "user") {
+      body.innerHTML = (m.images || []).map(function (u) { return '<img class="g-pic" alt="Attached image" src="' + u + '">'; }).join("") +
+        (m.audio ? '<span class="g-audio-tag"><i class="bi bi-mic"></i> audio clip</span>' : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
+      return;
+    }
+    var html = m.json ? Md.code("json", m.json) : Md.render(m.text || "");
+    if (final) {
+      var meta = [];
+      if (m.tokens) meta.push("+" + fmt(m.tokens) + " tok"); if (m.stopped) meta.push("stopped"); if (m.constraint) meta.push(m.constraint);
+      body.innerHTML = html + '<div class="g-tools"><button type="button" class="g-copy-msg"><i class="bi bi-clipboard"></i> copy</button>' + '<button type="button" class="g-regen"><i class="bi bi-arrow-repeat"></i> retry</button>' + (meta.length ? '<span class="g-meta">' + esc(meta.join(" · ")) + "</span>" : "") + "</div>";
+    } else body.innerHTML = html + '<span class="g-caret"></span>';
+  }
+  function renderChat() {
+    var chat = S.chat; ui.log.innerHTML = "";
+    if (!chat.messages.length) { emptyState(); return; }
+    var folded = chat.messages.filter(function (m) { return m.compacted; });
+    if (folded.length) {
+      var box = el("details", "g-compacted", "<summary><i class=\"bi bi-archive\"></i> " + folded.length + " earlier messages compacted" + (chat.compactions > 1 ? " · " + chat.compactions + " rounds" : "") + "</summary>" +
+        '<div class="g-sum"><h5>Summary kept in context</h5><p>' + esc(chat.summary || "").replace(/\n/g, "<br>") + "</p></div>");
+      ui.log.appendChild(box);
+    }
+    chat.messages.forEach(function (m, i) { if (!m.compacted) ui.log.appendChild(msgNode(m, i)); });
+    toBottom();
+  }
+
+  /* ---------- meters ---------- */
+  function drawMeters() {
+    var chat = S.chat, u = chat.usage || { used: 0, win: 0, eff: 0 }, eff = u.eff || effWin(chat, u.win), pct = eff ? Math.min(100, (u.used / eff) * 100) : 0;
+    $("#g-meter-bar").style.width = pct + "%"; $("#g-meter-bar").parentNode.classList.toggle("hot", pct >= chat.settings.compactAt);
+    $("#g-meter-txt").textContent = eff ? fmt(u.used) + " / " + fmt(eff) + " tokens · " + pct.toFixed(0) + "%" + (u.win && eff < u.win ? " (budget of " + fmt(u.win) + ")" : "") : "—";
+    var chips = [];
+    var p = persona(chat.persona); chips.push('<span class="tag"><i class="bi bi-' + (p ? p.icon : "pencil") + '"></i> ' + esc(chat.system && !p ? "custom" : (p ? p.name : "custom")) + "</span>");
+    if (chat.langOut !== "en" || chat.langIn !== "en") chips.push('<span class="tag">' + esc(chat.langIn) + " → " + esc(chat.langOut) + "</span>");
+    chips.push('<span class="tag' + (pct >= chat.settings.compactAt ? " hot" : "") + '"><i class="bi bi-speedometer2"></i> ' + (eff ? fmt(u.used) + "/" + fmt(eff) : "—") + "</span>");
+    if (chat.compactions) chips.push('<span class="tag"><i class="bi bi-archive"></i> ' + chat.compactions + "×</span>");
+    if (chat.settings.constraint.mode !== "none") chips.push('<span class="tag"><i class="bi bi-braces"></i> ' + chat.settings.constraint.mode + "</span>");
+    ui.chips.innerHTML = chips.join("");
+  }
+  var hintT;
+  function drawHint() {
+    clearTimeout(hintT);
+    hintT = setTimeout(async function () {
+      var s = S.chat && liveOf(S.chat), txt = ui.input.value.trim();
+      if (!s || !txt || !caps.measure) { ui.hint.textContent = "↵ send · shift+↵ newline · esc stop · runs locally"; return; }
+      var n = await measure(s, txt); if (n == null) return;
+      var u = usageOf(s), eff = effWin(S.chat, windowOf(s));
+      ui.hint.innerHTML = "this message ≈ <b>" + fmt(n) + "</b> tokens · context after ≈ <b>" + fmt(u + n) + " / " + fmt(eff) + "</b>";
+    }, 250);
   }
 
   /* ---------- sending ---------- */
-  function setBusy(b) { S.busy = b; sendBtn.innerHTML = b ? '<i class="bi bi-stop-fill"></i>' : '<i class="bi bi-arrow-up"></i>'; sendBtn.setAttribute("aria-label", b ? "Stop" : "Send"); log.setAttribute("aria-busy", b); }
-  function addMsg(role) {
-    var d = el("div", "g-msg " + role, '<div class="g-av">' + (role === "user" ? "you" : "nano") + '</div><div class="g-body"></div>'); log.appendChild(d); return $(".g-body", d);
-  }
-  function addAtt(files) {
-    [].slice.call(files).filter(function (f) { return /^image\//.test(f.type); }).slice(0, 4 - S.atts.length).forEach(function (f) { S.atts.push({ blob: f, url: URL.createObjectURL(f) }); });
-    drawAtts();
-  }
-  function drawAtts() {
-    attBox.innerHTML = ""; attBox.hidden = !S.atts.length;
-    S.atts.forEach(function (a, i) {
-      var c = el("div", "g-att", '<img alt="Attached image" src="' + a.url + '"><button type="button" aria-label="Remove image"><i class="bi bi-x"></i></button>');
-      $("button", c).addEventListener("click", function () { URL.revokeObjectURL(a.url); S.atts.splice(i, 1); drawAtts(); }); attBox.appendChild(c);
+  function setBusy(b) { S.busy = b; ui.send.innerHTML = b ? '<i class="bi bi-stop-fill"></i>' : '<i class="bi bi-arrow-up"></i>'; ui.send.setAttribute("aria-label", b ? "Stop" : "Send"); ui.log.setAttribute("aria-busy", b); }
+  function thumb(blob) {
+    return new Promise(function (res) {
+      var img = new Image(), u = URL.createObjectURL(blob);
+      img.onload = function () { var s = 140 / Math.max(img.width, img.height, 140), c = el("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL("image/jpeg", 0.6)); };
+      img.onerror = function () { URL.revokeObjectURL(u); res(null); }; img.src = u;
     });
   }
-  async function send(text) {
-    if (S.busy) return;
-    text = (text == null ? input.value : text).trim(); var atts = S.atts.slice();
-    if ((!text && !atts.length) || !S.session) return;
-    if (!text) text = "Describe this image.";
-    var empty = $(".g-empty", log); if (empty) empty.remove();
-
-    var ub = addMsg("user"); ub.innerHTML = atts.map(function (a) { return '<img class="g-pic" alt="Attached image" src="' + a.url + '">'; }).join("") + "<p>" + esc(text).replace(/\n/g, "<br>") + "</p>";
-    var ab = addMsg("ai"); ab.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>'; toBottom();
-    input.value = ""; input.style.height = ""; S.atts = []; attBox.hidden = true; attBox.innerHTML = "";
-
-    S.ctl = new AbortController(); setBusy(true);
-    var acc = "", mode = null, prev = null, raf = 0, stopped = false, failed = false;
-    function paint() { raf = 0; var stick = atBottom(); ab.innerHTML = md(acc) + '<span class="g-caret"></span>'; if (stick) toBottom(); }
+  function constraintOptions(chat) {
+    var c = chat.settings.constraint; if (c.mode === "none" || !c.text.trim()) return null;
     try {
-      var payload = atts.length ? [{ role: "user", content: [{ type: "text", value: text }].concat(atts.map(function (a) { return { type: "image", value: a.blob }; })) }] : text;
-      var stream = S.session.promptStreaming(payload, { signal: S.ctl.signal });
-      for await (var chunk of stream) {
-        // Streams have been specified both as deltas and as the full text so far: detect which, once.
-        if (mode === null && prev !== null) mode = chunk.length > prev.length && chunk.indexOf(prev) === 0 ? "full" : "delta";
-        if (mode === "full") acc = chunk; else if (mode === "delta") acc += chunk; else acc = chunk;
-        if (prev === null) prev = chunk; else if (mode === "full") prev = chunk;
-        if (!raf) raf = requestAnimationFrame(paint);
-      }
-    } catch (e) {
-      if (e && e.name === "AbortError") stopped = true;
-      else { failed = true; acc += (acc ? "\n\n" : "") + "⚠️ " + (e && e.name === "QuotaExceededError" ? "That message is too large for the model's context window. Try a shorter one, or start a new chat." : (e && e.message) || "Something went wrong."); }
-    }
-    if (raf) cancelAnimationFrame(raf);
-    ab.innerHTML = md(acc || (stopped ? "_(stopped)_" : "")) + (stopped && acc ? '<p class="muted mono">— stopped</p>' : "");
-    if (acc && !failed) { var tools = el("div", "g-tools", '<button type="button" class="g-copy-msg"><i class="bi bi-clipboard"></i> copy</button>'); $("button", tools).addEventListener("click", function (ev) { copy(acc, function () { ev.currentTarget.innerHTML = '<i class="bi bi-check2"></i> copied'; }); }); ab.appendChild(tools); }
-    S.ctl = null; setBusy(false); meter(); input.focus(); toBottom();
+      var o = { responseConstraint: c.mode === "regex" ? new RegExp(c.text) : JSON.parse(c.text) };
+      if (c.omit) o.omitResponseConstraintInput = true; return o;
+    } catch (e) { toast("Structured output is off: " + e.message); return null; }
   }
+  async function send(text, opts) {
+    opts = opts || {};
+    if (S.busy || !S.ready || !S.chat) return;
+    var chat = S.chat; text = (text == null ? ui.input.value : text).trim(); var atts = opts.atts || S.atts.slice();
+    if (!text && !atts.length) return; if (!text) text = atts.some(function (a) { return a.kind === "audio"; }) ? "Transcribe and respond to this audio." : "Describe this image.";
+    S.ctl = new AbortController(); setBusy(true);
+    var session, cons = constraintOptions(chat), prefill = (chat.settings.prefill || "").trim(), st = chat.settings;
+    try {
+      session = await ensureSession(chat);
+
+      // Compact first if this message would push the chat past its threshold.
+      var eff = effWin(chat, windowOf(session)), pre = await measure(session, text, cons || undefined);
+      if (st.autoCompact && eff && pre != null && (usageOf(session) + pre) / eff * 100 >= st.compactAt && chat.messages.some(function (m) { return !m.compacted; })) {
+        toast("Compacting the chat before sending…"); if (await compact(chat, true)) session = await ensureSession(chat);
+      }
+
+      var empty = $(".g-empty", ui.log); if (empty) empty.remove();
+      var images = []; for (var i = 0; i < atts.length; i++) if (atts[i].kind === "image") images.push(await thumb(atts[i].blob));
+      var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", images: images.filter(Boolean), audio: atts.some(function (a) { return a.kind === "audio"; }) };
+      if (!opts.retry) { chat.messages.push(um); } else um = opts.retry;
+      ui.log.appendChild(msgNode(um, chat.messages.indexOf(um)));
+      var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">nano</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
+      toBottom(); ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts();
+      if (chat.titleAuto && chat.messages.length === 1) setTitle(text.replace(/\s+/g, " ").slice(0, 42), true);
+      save(chat);
+
+      var parts = [{ type: "text", value: text }].concat(atts.map(function (a) { return { type: a.kind, value: a.blob }; }));
+      var payload = (atts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : text;
+      var po = Object.assign({ signal: S.ctl.signal }, cons || {}), before = usageOf(session), acc = "", mode = null, prev = null, raf = 0, stopped = false, errMsg = null;
+      function paint() { raf = 0; var stick = atBottom(); fillBody(abody, { role: "assistant", text: (prefill || "") + acc }, false); if (stick) toBottom(); }
+      try {
+        if (st.stream) {
+          var stream = session.promptStreaming(payload, po);
+          for await (var chunk of stream) {
+            if (mode === null && prev !== null) mode = chunk.length > prev.length && chunk.indexOf(prev) === 0 ? "full" : "delta";
+            if (mode === "full") acc = chunk; else if (mode === "delta") acc += chunk; else acc = chunk;
+            if (prev === null) prev = chunk; else if (mode === "full") prev = chunk;
+            if (!raf) raf = requestAnimationFrame(paint);
+          }
+        } else acc = await session.prompt(payload, po);
+      } catch (e) {
+        if (e && e.name === "AbortError") stopped = true;
+        else if (e && e.name === "QuotaExceededError" && !opts.again) {
+          errMsg = null; if (raf) cancelAnimationFrame(raf);
+          toast("That doesn’t fit — compacting and retrying…");
+          if (await compact(chat, true, true)) { abody.parentNode.remove(); chat.messages = chat.messages.filter(function (m) { return m !== um; }); S.ctl = null; setBusy(false); return send(text, { atts: atts, again: true }); }
+          errMsg = "That message is too large for this chat’s context. Shorten it or start a new chat.";
+        } else errMsg = e && e.name === "NotSupportedError" ? "This model doesn’t support that input or language: " + (e.message || "") : (e && e.message) || "Something went wrong.";
+      }
+      if (raf) cancelAnimationFrame(raf);
+      var full = (prefill || "") + acc, am = { id: Store.uid(), role: "assistant", text: full, t: Date.now(), stopped: stopped, tokens: Math.max(0, usageOf(session) - before), error: !!errMsg };
+      if (errMsg) am.text = "⚠️ " + errMsg;
+      if (cons && !errMsg) { am.constraint = cons.responseConstraint instanceof RegExp ? "regex" : "schema"; try { am.json = JSON.stringify(JSON.parse(acc), null, 2); } catch (e) {} }
+      if (stopped && !full) am.text = "";
+      if (am.text || errMsg) chat.messages.push(am);
+      abody.innerHTML = ""; if (am.text) { fillBody(abody, am, true); abody.parentNode.dataset.i = chat.messages.indexOf(am); if (errMsg) abody.parentNode.classList.add("err"); } else abody.parentNode.remove();
+      syncUsage(chat, session); save(chat); drawMeters(); toBottom();
+      if (!errMsg && !stopped) { afterReply(chat, session); }
+    } catch (e) { sessionError(e); }
+    S.ctl = null; setBusy(false); ui.input.focus(); drawHint();
+  }
+  async function afterReply(chat, session) {
+    var pct = chat.usage.eff ? chat.usage.used / chat.usage.eff * 100 : 0;
+    if (chat.settings.autoCompact && pct >= chat.settings.compactAt) { toast("Context is " + pct.toFixed(0) + "% full — compacting…"); await compact(chat, true); }
+    if (chat.titleAuto && chat.messages.length === 2 && !chat.aiTitled) autoTitle(chat);
+  }
+  async function autoTitle(chat) {
+    chat.aiTitled = true;
+    try {
+      var t = await LanguageModel.create(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "Reply with a 2 to 5 word title for the chat. No quotes, no punctuation, no preamble." }] }));
+      var first = chat.messages[0].text.slice(0, 300), title = (await t.prompt("Title for a chat that starts: " + first)).replace(/["\n.]/g, "").trim(); t.destroy();
+      if (title && title.length < 60 && chat.titleAuto) { chat.title = title; if (S.chat && S.chat.id === chat.id) ui.title.value = title; save(chat); }
+    } catch (e) {}
+  }
+  function sessionError(e) {
+    var msg = (e && e.message) || String(e); setBusy(false);
+    if (e && e.name === "QuotaExceededError" && S.chat) { toast("This chat no longer fits in the model’s context.", { label: "compact", run: function () { compact(S.chat, false, true); } }); return; }
+    ui.banner.hidden = false; ui.banner.className = "g-banner bad"; ui.banner.innerHTML = '<i class="bi bi-exclamation-triangle"></i><div><b>Something went wrong</b><br>' + esc(msg) + '</div><button class="btn btn-sm" type="button" id="g-retry">retry</button>';
+    var r = $("#g-retry"); if (r) r.addEventListener("click", function () { ui.banner.hidden = true; if (S.chat) ensureSession(S.chat).then(function () { drawMeters(); }, sessionError); });
+  }
+
+  /* ---------- compaction ---------- */
+  function transcript(msgs) { return msgs.map(function (m) { return (m.role === "user" ? "User: " : "Assistant: ") + m.text.slice(0, 2000); }); }
+  function chunks(lines, win) {
+    var max = Math.max(2000, (win || 4096) * 2), out = [], cur = [], n = 0;
+    lines.forEach(function (l) { if (n + l.length > max && cur.length) { out.push(cur.join("\n\n")); cur = []; n = 0; } cur.push(l); n += l.length; });
+    if (cur.length) out.push(cur.join("\n\n")); return out;
+  }
+  /** Folds older messages into a running summary (kept in the system prompt) and keeps the last few exchanges word-for-word. */
+  async function compact(chat, auto, force) {
+    if (S.compacting) return false;
+    var st = chat.settings, active = chat.messages.filter(function (m) { return !m.compacted && !m.error && m.text; });
+    var keep = force ? Math.min(st.keep, 1) * 2 : st.keep * 2, fold = active.slice(0, Math.max(0, active.length - keep));
+    if (fold.length < 2) { if (!auto) toast("Nothing to compact yet — keep chatting first."); return false; }
+    S.compacting = true; var before = chat.usage.used; $("#g-compact-now").disabled = true; setBadge("compacting…", "warn");
+    try {
+      var summary = chat.summary || "", parts = chunks(transcript(fold), caps.win);
+      for (var i = 0; i < parts.length; i++) {
+        var t = await LanguageModel.create(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "You write compact, factual summaries of conversations so the conversation can continue with far less context. Keep names, numbers, decisions, preferences, open questions and any code or commands that still matter. Plain text, no preamble." }] }));
+        try { summary = (await t.prompt("Existing summary (may be empty):\n" + (summary || "(none)") + "\n\nNew messages to merge in:\n" + parts[i] + "\n\nWrite the updated summary in at most 250 words.")).trim(); } finally { t.destroy(); }
+      }
+      fold.forEach(function (m) { m.compacted = true; }); chat.summary = summary; chat.compactions = (chat.compactions || 0) + 1; chat.overflowed = false;
+      drop(chat.id); var s = await ensureSession(chat); syncUsage(chat, s); save(chat);
+      if (S.chat && S.chat.id === chat.id) { renderChat(); drawMeters(); syncPanel(); }
+      toast("Compacted " + fold.length + " messages: " + fmt(before) + " → " + fmt(chat.usage.used) + " tokens.");
+      return true;
+    } catch (e) { toast("Couldn’t compact: " + ((e && e.message) || e)); return false; }
+    finally { S.compacting = false; $("#g-compact-now").disabled = false; if (S.ready) setBadge("model ready · on-device", "ok"); }
+  }
+
+  /* ---------- branch / append / export ---------- */
+  async function branch() {
+    var chat = S.chat; if (!chat.messages.length) { toast("Nothing to branch yet."); return; }
+    save(chat); var copy_ = JSON.parse(JSON.stringify(chat)); copy_.id = Store.uid(); copy_.title = "Branch of " + chat.title; copy_.titleAuto = false; copy_.created = Date.now(); copy_.pinned = false;
+    var s = liveOf(chat); Store.save(copy_);
+    if (s && typeof s.clone === "function") { try { var c = await s.clone(); S.live.set(copy_.id, { session: c, sig: sigOf(copy_) }); } catch (e) {} }
+    toast(s && typeof s.clone === "function" ? "Branched with session.clone()." : "Branched."); openChat(copy_.id);
+  }
+  async function appendContext() {
+    var ta = $("#s-append"), text = ta.value.trim(); if (!text || !S.ready) return;
+    try {
+      var s = await ensureSession(S.chat); await s.append([{ role: "user", content: text }]);
+      S.chat.messages.push({ id: Store.uid(), role: "user", kind: "context", text: text, t: Date.now() }); ta.value = "";
+      syncUsage(S.chat, s); save(); renderChat(); drawMeters(); toast("Added to the model’s context with session.append().");
+    } catch (e) { toast(e && e.name === "QuotaExceededError" ? "That doesn’t fit in the context." : "Couldn’t append: " + ((e && e.message) || e)); }
+  }
+  function toMarkdown(chat) {
+    var out = ["# " + chat.title, "", "_Gemini Nano · " + new Date(chat.updated).toLocaleString() + "_", ""];
+    if (chat.summary) out.push("> **Summary of compacted messages:** " + chat.summary.replace(/\n/g, " "), "");
+    chat.messages.forEach(function (m) { if (m.compacted) return; out.push("**" + (m.kind === "context" ? "Context" : m.role === "user" ? "You" : "Nano") + ":**", "", m.json ? "```json\n" + m.json + "\n```" : m.text, ""); });
+    return out.join("\n");
+  }
+
+  /* ---------- attachments ---------- */
+  function addAtt(files) {
+    [].slice.call(files).forEach(function (f) {
+      var kind = /^image\//.test(f.type) ? "image" : /^audio\//.test(f.type) ? "audio" : null;
+      if (!kind || (kind === "image" && !caps.img) || (kind === "audio" && !caps.audio) || S.atts.length >= 4) return;
+      S.atts.push({ kind: kind, blob: f, url: URL.createObjectURL(f) });
+    }); drawAtts();
+  }
+  function drawAtts() {
+    ui.atts.innerHTML = ""; ui.atts.hidden = !S.atts.length;
+    S.atts.forEach(function (a, i) {
+      var c = el("div", "g-att " + a.kind, a.kind === "image" ? '<img alt="Attached image" src="' + a.url + '">' : '<audio controls src="' + a.url + '"></audio>');
+      var x = el("button", null, '<i class="bi bi-x"></i>'); x.type = "button"; x.setAttribute("aria-label", "Remove"); x.addEventListener("click", function () { URL.revokeObjectURL(a.url); S.atts.splice(i, 1); drawAtts(); }); c.appendChild(x); ui.atts.appendChild(c);
+    });
+  }
+  async function toggleRec() {
+    if (S.rec) { S.rec.stop(); return; }
+    try {
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true }), mr = new MediaRecorder(stream), chunks_ = [];
+      mr.ondataavailable = function (e) { chunks_.push(e.data); };
+      mr.onstop = function () { stream.getTracks().forEach(function (t) { t.stop(); }); clearTimeout(S.recT); S.rec = null; ui.mic.classList.remove("rec"); var b = new Blob(chunks_, { type: mr.mimeType || "audio/webm" }); S.atts.push({ kind: "audio", blob: b, url: URL.createObjectURL(b) }); drawAtts(); };
+      mr.start(); S.rec = mr; ui.mic.classList.add("rec"); S.recT = setTimeout(function () { if (S.rec) S.rec.stop(); }, 60000); toast("Recording… click the mic again to stop (60 s max).");
+    } catch (e) { toast("Microphone unavailable: " + ((e && e.message) || e)); }
+  }
+
+  /* ---------- settings panel ---------- */
+  function bindRange(id, valId, get, set, show) {
+    var r = $(id), v = $(valId); r.addEventListener("input", function () { v.textContent = show(+r.value); }); r.addEventListener("change", function () { set(+r.value); });
+    return function () { r.value = get(); v.textContent = show(+r.value); };
+  }
+  var syncers = [];
+  function setSet(fn) { fn(S.chat.settings); save(); drawMeters(); }
+  function syncPanel() {
+    var chat = S.chat; if (!chat) return;
+    syncers.forEach(function (f) { f(); });
+    $("#s-system").value = chat.system || (persona(chat.persona) || { system: "" }).system;
+    $$("#s-personas .g-persona").forEach(function (b) { b.classList.toggle("on", b.dataset.id === chat.persona); });
+    $("#s-lang-in").value = chat.langIn; $("#s-lang-out").value = chat.langOut;
+    var st = chat.settings, c = st.constraint;
+    $("#s-auto").checked = st.autoCompact; $("#s-stream").checked = st.stream; $("#s-c-omit").checked = !!c.omit; $("#s-c-mode").value = c.mode; $("#s-c-text").value = c.text; $("#s-prefill").value = st.prefill || "";
+    $("#s-sampling").value = st.samplingMode || "";
+    $("#s-sampling-note").textContent = caps.sampling === false ? "This browser didn’t expose samplingMode on the session (Origin Trial / newer Chrome)." : caps.sampling ? "samplingMode is supported here." : "Applies when the session is created.";
+    var pbox = $("#s-params"); pbox.hidden = !caps.params; if (caps.params) { var tk = $("#s-topk"), tp = $("#s-temp"); tk.max = caps.params.maxTopK; tp.max = caps.params.maxTemperature; tk.value = st.topK != null ? st.topK : caps.params.defaultTopK; tp.value = st.temperature != null ? st.temperature : caps.params.defaultTemperature; $("#s-topk-v").textContent = tk.value; $("#s-temp-v").textContent = (+tp.value).toFixed(2); }
+    cStatus(); $("#s-c-preset-box").hidden = c.mode === "none"; $("#s-c-text").hidden = c.mode === "none"; $("#s-c-omit-box").hidden = c.mode !== "schema";
+    fillPresets(); drawMeters();
+    $("#s-share").textContent = '<iframe src="https://wdmvii.com/gemini?embed=1&persona=' + chat.persona + '" allow="language-model" width="100%" height="640" style="border:1px solid #333;border-radius:12px"></iframe>';
+  }
+  function cStatus() {
+    var c = S.chat.settings.constraint, s = $("#s-c-status"); if (c.mode === "none") { s.textContent = ""; return; }
+    try { c.mode === "regex" ? new RegExp(c.text) : JSON.parse(c.text); s.textContent = "✓ valid " + (c.mode === "regex" ? "RegExp" : "JSON Schema"); s.className = "ok"; } catch (e) { s.textContent = "✗ " + e.message; s.className = "bad"; }
+  }
+  function fillPresets() {
+    var mode = S.chat.settings.constraint.mode, sel = $("#s-c-preset"); sel.innerHTML = '<option value="">presets…</option>';
+    (PRESETS[mode] || []).forEach(function (p, i) { sel.appendChild(new Option(p[0], i)); });
+  }
+  function initPanel() {
+    var pb = $("#s-personas");
+    PERSONAS.forEach(function (p) {
+      var b = el("button", "g-persona", '<i class="bi bi-' + p.icon + '"></i>' + esc(p.name)); b.type = "button"; b.dataset.id = p.id;
+      b.addEventListener("click", function () { S.chat.persona = p.id; S.chat.system = ""; if (!S.chat.messages.length && S.chat.titleAuto) { /* keep */ } save(); renderChat(); syncPanel(); }); pb.appendChild(b);
+    });
+    $("#s-system").addEventListener("change", function () { var v = this.value.trim(), p = persona(S.chat.persona);
+      if (!v) { S.chat.system = ""; S.chat.persona = "assistant"; } else if (p && v === p.system) S.chat.system = ""; else { S.chat.system = v; S.chat.persona = "custom"; }
+      syncPanel(); save(); drawMeters(); toast("System prompt updated — applies from the next message."); });
+    [["#s-lang-in", "langIn"], ["#s-lang-out", "langOut"]].forEach(function (x) {
+      LANGS.forEach(function (l) { $(x[0]).appendChild(new Option(l[1] + " (" + l[0] + ")", l[0])); });
+      $(x[0]).addEventListener("change", async function () {
+        var chat = S.chat, prev = chat[x[1]]; chat[x[1]] = this.value;
+        try { var a = await LanguageModel.availability({ expectedInputs: inputTypes(chat, false), expectedOutputs: [{ type: "text", languages: [chat.langOut] }] }); if (a === "unavailable") { chat[x[1]] = prev; this.value = prev; toast("That language isn’t available on this device."); return; } } catch (e) {}
+        save(); drawMeters(); toast("Language updated — applies from the next message.");
+      });
+    });
+    SAMPLING.forEach(function (s) { $("#s-sampling").appendChild(new Option(s, s)); });
+    $("#s-sampling").addEventListener("change", function () { setSet(function (st) { st.samplingMode = $("#s-sampling").value; }); toast("Sampling updated — applies from the next message."); });
+    $("#s-topk").addEventListener("input", function () { $("#s-topk-v").textContent = this.value; }); $("#s-temp").addEventListener("input", function () { $("#s-temp-v").textContent = (+this.value).toFixed(2); });
+    ["#s-topk", "#s-temp"].forEach(function (id) { $(id).addEventListener("change", function () { setSet(function (st) { st.topK = +$("#s-topk").value; st.temperature = +$("#s-temp").value; }); }); });
+    $("#s-stream").addEventListener("change", function () { var v = this.checked; setSet(function (st) { st.stream = v; }); });
+    $("#s-auto").addEventListener("change", function () { var v = this.checked; setSet(function (st) { st.autoCompact = v; }); });
+    syncers.push(bindRange("#s-compact-at", "#s-compact-at-v", function () { return S.chat.settings.compactAt; }, function (v) { setSet(function (st) { st.compactAt = v; }); }, function (v) { return v + "%"; }));
+    syncers.push(bindRange("#s-keep", "#s-keep-v", function () { return S.chat.settings.keep; }, function (v) { setSet(function (st) { st.keep = v; }); }, function (v) { return v + (v === 1 ? " exchange" : " exchanges"); }));
+    // Per-chat context budget: from 512 tokens up to the model's whole window (= auto).
+    var br = $("#s-budget"), bv = $("#s-budget-v");
+    function bshow() { var max = +br.max; bv.textContent = +br.value >= max ? "auto · " + fmt(max) : fmt(+br.value) + " tokens"; }
+    br.addEventListener("input", bshow); br.addEventListener("change", function () { var max = +br.max; setSet(function (st) { st.budget = +br.value >= max ? null : +br.value; }); S.chat.usage.eff = effWin(S.chat, S.chat.usage.win); save(); drawMeters(); });
+    syncers.push(function () { var max = caps.win || S.chat.usage.win || 6144; br.min = Math.min(512, max); br.max = max; br.step = 1; br.value = S.chat.settings.budget ? Math.min(S.chat.settings.budget, max) : max; bshow(); });
+    $("#g-compact-now").addEventListener("click", function () { compact(S.chat, false); });
+    $("#g-append-btn").addEventListener("click", appendContext);
+
+    $("#s-c-mode").addEventListener("change", function () { var m = this.value; setSet(function (st) { st.constraint.mode = m; if (m !== "none" && !st.constraint.text) st.constraint.text = m === "regex" ? PRESETS.regex[0][1] : JSON.stringify(PRESETS.schema[1][1], null, 2); }); syncPanel(); });
+    $("#s-c-preset").addEventListener("change", function () { var m = S.chat.settings.constraint.mode, p = (PRESETS[m] || [])[+this.value]; if (!p) return; setSet(function (st) { st.constraint.text = m === "regex" ? p[1] : JSON.stringify(p[1], null, 2); }); syncPanel(); });
+    $("#s-c-text").addEventListener("input", function () { S.chat.settings.constraint.text = this.value; cStatus(); }); $("#s-c-text").addEventListener("change", function () { save(); });
+    $("#s-c-omit").addEventListener("change", function () { var v = this.checked; setSet(function (st) { st.constraint.omit = v; }); });
+    $("#s-prefill").addEventListener("change", function () { var v = this.value; setSet(function (st) { st.prefill = v; }); });
+    $("#g-recheck").addEventListener("click", function () { init(true); });
+    $$("[data-copy]").forEach(function (b) { b.addEventListener("click", function () { copy(b.dataset.copy, function () { toast("Copied."); }); }); });
+    $("#g-copy-share").addEventListener("click", function () { copy($("#s-share").textContent, function () { toast("Embed code copied."); }); });
+  }
+
+  /* ---------- panels (mobile) ---------- */
+  function closePanels() { document.body.classList.remove("g-hist-open", "g-set-open"); }
 
   /* ---------- wiring ---------- */
-  form.addEventListener("submit", function (e) { e.preventDefault(); if (S.busy && S.ctl) S.ctl.abort(); else send(); });
-  input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) send(); } });
-  input.addEventListener("input", function () { input.style.height = "auto"; input.style.height = Math.min(input.scrollHeight, 180) + "px"; });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && S.busy && S.ctl) S.ctl.abort(); });
-  attachBtn.addEventListener("click", function () { fileInput.click(); });
-  fileInput.addEventListener("change", function () { addAtt(fileInput.files); fileInput.value = ""; });
-  input.addEventListener("paste", function (e) { var f = [].slice.call(e.clipboardData.files || []); if (f.length && S.imgOK) { e.preventDefault(); addAtt(f); } });
-  ["dragover", "drop"].forEach(function (t) { $(".g-main").addEventListener(t, function (e) { if (!S.imgOK || !e.dataTransfer) return; e.preventDefault(); if (t === "drop") addAtt(e.dataTransfer.files); }); });
-  log.addEventListener("click", function (e) {
-    var b = e.target.closest(".g-copy"); if (!b) return;
-    copy($("code", b.closest(".g-code")).textContent, function () { b.textContent = "copied"; setTimeout(function () { b.textContent = "copy"; }, 1500); });
-  });
-  document.addEventListener("click", function (e) {
-    var c = e.target.closest("[data-copy]"); if (!c) return;
-    copy(c.dataset.copy, function () { toast("Copied — paste it into a new tab."); });
-  });
-  $("#g-new").addEventListener("click", async function () {
-    if (S.busy && S.ctl) S.ctl.abort(); if (!S.started) return;
-    try { await newSession(); emptyState(); toast("New chat."); } catch (e) { fail(e); }
-  });
-
-  var pbox = $("#g-personas");
-  PERSONAS.forEach(function (p) {
-    var b = el("button", "g-persona" + (p === S.persona ? " on" : ""), '<i class="bi bi-' + p.icon + '"></i>' + esc(p.name)); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", p === S.persona);
-    b.addEventListener("click", async function () {
-      if (p === S.persona) return; if (S.busy && S.ctl) S.ctl.abort();
-      S.persona = p; [].forEach.call(pbox.children, function (c, i) { var on = PERSONAS[i] === p; c.classList.toggle("on", on); c.setAttribute("aria-checked", on); });
-      if (S.started) { try { await newSession(); emptyState(); } catch (e) { fail(e); } }
-    }); pbox.appendChild(b);
-  });
+  function wire() {
+    ui.form.addEventListener("submit", function (e) { e.preventDefault(); if (S.busy && S.ctl) S.ctl.abort(); else send(); });
+    ui.input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) send(); } });
+    ui.input.addEventListener("input", function () { ui.input.style.height = "auto"; ui.input.style.height = Math.min(ui.input.scrollHeight, 180) + "px"; drawHint(); });
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") { if (S.busy && S.ctl) S.ctl.abort(); closePanels(); } });
+    ui.attach.addEventListener("click", function () { ui.file.click(); }); ui.file.addEventListener("change", function () { addAtt(ui.file.files); ui.file.value = ""; });
+    ui.mic.addEventListener("click", toggleRec);
+    ui.input.addEventListener("paste", function (e) { var f = [].slice.call(e.clipboardData.files || []); if (f.length) { e.preventDefault(); addAtt(f); } });
+    ["dragover", "drop"].forEach(function (t) { $(".g-main").addEventListener(t, function (e) { if (!e.dataTransfer || [].slice.call(e.dataTransfer.types).indexOf("Files") < 0) return; e.preventDefault(); if (t === "drop") addAtt(e.dataTransfer.files); }); });
+    ui.log.addEventListener("click", function (e) {
+      var b = e.target.closest(".g-copy");
+      if (b) { copy($("code", b.closest(".g-code")).textContent, function () { b.textContent = "copied"; setTimeout(function () { b.textContent = "copy"; }, 1500); }); return; }
+      var cm = e.target.closest(".g-copy-msg"); if (cm) { var i = +cm.closest(".g-msg").dataset.i, m = S.chat.messages[i]; copy(m ? (m.json || m.text) : cm.closest(".g-body").innerText, function () { cm.innerHTML = '<i class="bi bi-check2"></i> copied'; }); return; }
+      var rg = e.target.closest(".g-regen"); if (rg) regenerate();
+    });
+    $("#g-newchat").addEventListener("click", function () { if (S.busy && S.ctl) S.ctl.abort(); newChat({ persona: S.chat ? S.chat.persona : "assistant" }); closePanels(); ui.input.focus(); });
+    ui.search.addEventListener("input", renderList);
+    ui.title.addEventListener("change", function () { setTitle(ui.title.value.trim() || "Untitled", false); });
+    $("#g-btn-hist").addEventListener("click", function () { document.body.classList.toggle("g-hist-open"); document.body.classList.remove("g-set-open"); });
+    $("#g-btn-set").addEventListener("click", function () { document.body.classList.toggle("g-set-open"); document.body.classList.remove("g-hist-open"); });
+    $("#g-scrim").addEventListener("click", closePanels);
+    $("#g-btn-md").addEventListener("click", function () { dl((S.chat.title || "chat").replace(/[^\w-]+/g, "-") + ".md", toMarkdown(S.chat), "text/markdown"); });
+    $("#g-btn-branch").addEventListener("click", branch);
+    $("#g-export-all").addEventListener("click", function () { dl("gemini-chats-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(Store.exportAll(), null, 2), "application/json"); });
+    $("#g-import-btn").addEventListener("click", function () { $("#g-import").click(); });
+    $("#g-import").addEventListener("change", function () {
+      var f = this.files[0]; this.value = ""; if (!f) return;
+      f.text().then(function (t) { var n = Store.importAll(JSON.parse(t)); renderList(); storageInfo(); toast("Imported " + n + " chat" + (n === 1 ? "" : "s") + "."); }).catch(function (e) { toast(e.message || "Couldn’t import that file."); });
+    });
+    var clr = $("#g-clear"), armed = 0;
+    clr.addEventListener("click", function () {
+      if (!armed) { armed = 1; clr.textContent = "click again to erase all"; setTimeout(function () { armed = 0; clr.textContent = "erase all"; }, 3000); return; }
+      armed = 0; clr.textContent = "erase all"; S.live.forEach(function (v, id) { drop(id); }); Store.clear(); newChat(); renderList(); storageInfo(); toast("All chats erased.");
+    });
+  }
+  function regenerate() {
+    if (S.busy || !S.ready) return; var ms = S.chat.messages, a = ms.length - 1;
+    if (a < 1 || ms[a].role !== "assistant" || ms[a - 1].role !== "user" || ms[a - 1].kind === "context") { toast("Only the last reply can be retried."); return; }
+    var u = ms[a - 1]; ms.splice(a - 1, 2); drop(S.chat.id); save(); renderChat(); send(u.text);
+  }
 
   /* ---------- boot ---------- */
-  async function init() {
-    var cv = chromeVersion();
-    diag("browser", "Browser", cv ? cv.name.replace("Google ", "") + " " + cv.v : "not Chrome", cv && cv.v >= 148 ? "ok" : cv ? "warn" : "bad");
-    diag("secure", "Secure context", window.isSecureContext ? "https" : "no", window.isSecureContext ? "ok" : "bad");
-    if (!("LanguageModel" in self)) {
-      diag("api", "Prompt API", "missing", "bad"); setBadge("not supported in this browser", "bad");
-      gate('<div class="g-state"><i class="bi bi-cpu g-ico"></i><h2>This browser can’t run Gemini Nano yet</h2><p class="muted">The page uses Chrome’s built-in <code>LanguageModel</code> API, which isn’t available here. What it needs:</p>' + reqList() + helpBlock() + "</div>");
-      return;
-    }
-    diag("api", "Prompt API", "present", "ok");
-    try { S.avail = await LanguageModel.availability(TXT); } catch (e) { S.avail = "unavailable"; }
-    try { S.imgOK = (await LanguageModel.availability(IMG)) !== "unavailable"; } catch (e) { S.imgOK = false; }
-    diag("avail", "Text model", S.avail, S.avail === "available" ? "ok" : S.avail === "unavailable" ? "bad" : "warn");
-    diag("img", "Image input", S.imgOK ? "supported" : "no", S.imgOK ? "ok" : "warn");
-    attachBtn.hidden = !S.imgOK;
+  function banner(kind, html) { ui.banner.hidden = !html; ui.banner.className = "g-banner " + (kind || ""); ui.banner.innerHTML = html || ""; }
+  function lock(on) { ui.form.classList.toggle("off", on); ui.input.disabled = on; ui.send.disabled = on; }
+  function reqList() {
+    return '<ul class="g-req"><li><b>Desktop Chrome</b> — listed for version 148 on the web. Windows 10/11, macOS 13+, Linux, or ChromeOS on a Chromebook Plus. Not Android or iOS.</li><li><b>Disk</b> — at least 22 GB free on the Chrome profile volume.</li><li><b>Hardware</b> — a GPU with more than 4 GB of VRAM, or 16 GB RAM and 4+ CPU cores.</li><li><b>Network</b> — an unmetered connection for the one-time model download.</li></ul>';
+  }
+  function helpBlock() {
+    return '<p class="muted">Already on Chrome? Paste these into the address bar:</p><div class="g-cmds"><button type="button" class="btn btn-sm" data-copy="chrome://on-device-internals"><i class="bi bi-clipboard"></i> chrome://on-device-internals</button><button type="button" class="btn btn-sm" data-copy="chrome://flags/#prompt-api-for-gemini-nano"><i class="bi bi-clipboard"></i> …#prompt-api-for-gemini-nano</button><button type="button" class="btn btn-sm" data-copy="chrome://flags/#optimization-guide-on-device-model"><i class="bi bi-clipboard"></i> …#optimization-guide-on-device-model</button></div><p class="muted" style="margin-top:10px">The first shows model status and size; flag names change between versions, so only touch them if the model never shows up. <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener">Prompt API docs ↗</a></p>';
+  }
+  function bannerWire() { $$("[data-copy]", ui.banner).forEach(function (b) { b.addEventListener("click", function () { copy(b.dataset.copy, function () { toast("Copied — paste it into a new tab."); }); }); }); }
 
-    if (S.avail === "available") { setBadge("model installed", "ok"); start(); }
-    else if (S.avail === "downloadable" || S.avail === "downloading") {
-      setBadge(S.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn");
-      gate('<div class="g-state"><i class="bi bi-cloud-arrow-down g-ico"></i><h2>Download Gemini Nano</h2><p class="muted">Chrome keeps one copy of the model on your device and shares it between sites. It’s a one-time download (several GB) and then works offline. Use an unmetered connection.</p><div class="g-dl"><i id="g-dl-bar"></i></div><div class="mono muted" id="g-dl-txt"></div><div class="g-cmds"><button class="btn btn-p" type="button" id="g-dl"><i class="bi bi-download"></i> ' + (S.avail === "downloading" ? "resume download" : "download &amp; start") + "</button></div></div>");
-      $("#g-dl").addEventListener("click", function () { start(); });
-    } else {
-      setBadge("unavailable on this device", "bad");
-      gate('<div class="g-state"><i class="bi bi-cpu g-ico"></i><h2>Chrome says this device can’t run it</h2><p class="muted">The API is present, but <code>LanguageModel.availability()</code> returned <code>unavailable</code>. That usually means the hardware or disk requirements aren’t met, or the model component hasn’t been enabled:</p>' + reqList() + helpBlock() + "</div>");
+  async function startModel() {
+    banner("", '<div class="g-spin"></div><div style="flex:1"><b>Loading the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
+    S.createCtl = new AbortController(); $("#g-dl-cancel").addEventListener("click", function () { S.createCtl.abort(); });
+    try {
+      await ensureSession(S.chat, function (loaded) { var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"); if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = (p * 100).toFixed(0) + "%"; });
+      S.ready = true; S.createCtl = null; banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
+    } catch (e) {
+      S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
+      banner("bad", '<i class="bi bi-exclamation-triangle"></i><div><b>Couldn’t start the model</b><br>' + esc((e && e.message) || String(e)) + '</div><button class="btn btn-sm" id="g-retry" type="button">try again</button>'); $("#g-retry").addEventListener("click", startModel);
+      setBadge("error", "bad"); diag("model", "Model", (e && e.name) || "error", "bad");
     }
   }
-  init();
+  async function init(again) {
+    var cv = chromeVersion();
+    diag("browser", "Browser", cv ? cv.name + " " + cv.v : "not Chrome", cv && cv.v >= 148 ? "ok" : cv ? "warn" : "bad");
+    diag("secure", "Secure context", window.isSecureContext ? "https" : "no", window.isSecureContext ? "ok" : "bad");
+    diag("store", "Chat storage", Store.persistent ? "localStorage" : "memory only", Store.persistent ? "ok" : "warn");
+    if (!("LanguageModel" in self)) {
+      caps.api = false; diag("api", "Prompt API", "missing", "bad"); setBadge("not supported in this browser", "bad"); lock(true);
+      banner("bad", '<i class="bi bi-cpu"></i><div><b>This browser can’t run Gemini Nano yet.</b> You can still read and export saved chats. The page uses Chrome’s built-in <code>LanguageModel</code> API. What it needs:' + reqList() + helpBlock() + "</div>"); bannerWire(); return;
+    }
+    caps.api = true; diag("api", "Prompt API", "present", "ok");
+    var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
+    try { caps.avail = await LanguageModel.availability(TXT); } catch (e) { caps.avail = "unavailable"; }
+    async function has(type) { try { return (await LanguageModel.availability({ expectedInputs: [{ type: "text", languages: ["en"] }, { type: type }], expectedOutputs: TXT.expectedOutputs })) !== "unavailable"; } catch (e) { return false; } }
+    caps.img = caps.avail !== "unavailable" && await has("image"); caps.audio = caps.avail !== "unavailable" && await has("audio");
+    try { caps.params = typeof LanguageModel.params === "function" ? await LanguageModel.params() : null; } catch (e) { caps.params = null; }
+    diag("avail", "Text model", caps.avail, caps.avail === "available" ? "ok" : caps.avail === "unavailable" ? "bad" : "warn");
+    diag("img", "Image input", caps.img ? "supported" : "no", caps.img ? "ok" : "warn"); diag("audio", "Audio input", caps.audio ? "supported" : "no", caps.audio ? "ok" : "warn");
+    diag("params", "topK / temperature", caps.params ? "params() ok" : "not exposed", caps.params ? "ok" : "warn");
+    ui.attach.hidden = !caps.img && !caps.audio; ui.mic.hidden = !caps.audio; ui.file.accept = (caps.img ? "image/*," : "") + (caps.audio ? "audio/*" : "");
+
+    if (caps.avail === "available") { setBadge("model installed", "ok"); await startModel(); if (!again) boot2(); else syncPanel(); }
+    else if (caps.avail === "downloadable" || caps.avail === "downloading") {
+      setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
+      banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div><b>Download Gemini Nano</b><br>Chrome keeps one copy on your device, shared between sites. It’s a one-time download (several GB), then works offline. Use an unmetered connection.</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "resume" : "download") + "</button>");
+      $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
+    } else {
+      setBadge("unavailable on this device", "bad"); lock(true);
+      banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>LanguageModel.availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + "</div>"); bannerWire();
+    }
+  }
+  var booted2 = false;
+  function boot2() { if (booted2) return; booted2 = true; lock(false); applyQuery(); }
+  function applyQuery() {
+    var q = new URLSearchParams(location.search);
+    if (q.get("persona") && persona(q.get("persona")) && S.chat && !S.chat.messages.length) { S.chat.persona = q.get("persona"); save(); renderChat(); syncPanel(); }
+    if (q.get("q")) { ui.input.value = q.get("q"); if (q.get("send") === "1") send(); }
+  }
+
+  function start() {
+    var q = new URLSearchParams(location.search);
+    if (q.get("embed") === "1") document.documentElement.classList.add("embed");
+    initPanel(); wire(); storageInfo(); lock(true);
+    var last = q.get("chat") === "new" ? null : (q.get("chat") || Store.prefs().last), list = Store.list();
+    if (last && Store.get(last)) openChat(last); else if (list.length && q.get("chat") !== "new" && !q.get("persona") && !q.get("q")) openChat(list[0].id); else newChat({ persona: persona(q.get("persona")) ? q.get("persona") : "assistant" });
+    // ?chat= is a one-shot link: drop it so a reload goes back to the last chat instead of starting another.
+    if (q.has("chat")) { q.delete("chat"); try { history.replaceState(null, "", location.pathname + (q.toString() ? "?" + q : "") + location.hash); } catch (e) {} }
+    init().then(function () { if (!S.ready) { renderChat(); boot2(); lock(true); } });
+  }
+  start();
 })();

@@ -219,6 +219,8 @@ details.more p { margin-top: 10px; color: var(--muted); }
 .foot a { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 3px; } .foot a:hover { color: var(--accent); }
 
 
+.g-orb-sm { width: 52px; height: 52px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffd2c4, var(--accent) 45%, #5a1608 100%); box-shadow: 0 0 40px -6px var(--accent); }
+@media (max-width: 700px) { a.card[href="/gemini"] { grid-template-columns: 1fr !important; } }
 /* 404 */
 .nf { padding: 120px 0; text-align: center; } .nf h1 { font: 700 clamp(80px, 18vw, 180px)/1 var(--mono); color: var(--accent); letter-spacing: -.06em; }
 
