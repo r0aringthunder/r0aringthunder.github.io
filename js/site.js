@@ -60,7 +60,7 @@
   function lightbox(btn) {
     if (!lb) {
       lb = document.createElement("div"); lb.className = "lb"; lb.setAttribute("role", "dialog"); lb.setAttribute("aria-modal", "true");
-      lb.innerHTML = '<button class="ibtn lb-x" aria-label="Close"><i class="bi bi-x-lg"></i></button><div class="lb-in"><img alt=""><div class="lb-meta"></div></div>';
+      lb.innerHTML = '<button class="ibtn lb-x" aria-label="Close"><i class="bi bi-x-lg"></i></button><div class="lb-in"><figure class="lb-fig"><img alt=""><i class="lb-scan" aria-hidden="true"></i></figure><div class="lb-meta"></div></div>';
       document.body.appendChild(lb); lb.addEventListener("click", function (e) { if (e.target === lb || $(".lb-x", lb).contains(e.target)) lb.classList.remove("open"); });
     }
     var img = $("img", lb), meta = $(".lb-meta", lb), src = btn.dataset.src, file = btn.dataset.file || src.split("?")[0].split("/").pop();
@@ -69,7 +69,7 @@
       var w = img.naturalWidth, h = img.naturalHeight, g = (function f(a, b) { return b ? f(b, a % b) : a; })(w, h);
       meta.innerHTML = "<h4>" + btn.dataset.title + "</h4>" +
         [["frame", btn.dataset.n], ["file", file], ["format", file.split(".").pop().toUpperCase()], ["size", w + " × " + h], ["ratio", (w / g) + ":" + (h / g)], ["megapixels", (w * h / 1e6).toFixed(2) + " MP"]]
-          .map(function (r) { return "<div><span>" + r[0] + "</span><span>" + r[1] + "</span></div>"; }).join("") + (btn.dataset.note ? '<p style="margin-top:12px">' + btn.dataset.note + "</p>" : "");
+          .map(function (r) { return '<div class="lb-r"><span>' + r[0] + "</span><span>" + r[1] + "</span></div>"; }).join("") + (btn.dataset.note ? '<p style="margin-top:12px">' + btn.dataset.note + "</p>" : "");
       // Lets js/nano.js add "describe with AI" (and anything else that wants to) without this file knowing about it.
       document.dispatchEvent(new CustomEvent("wdm:lightbox", { detail: { btn: btn, img: img, meta: meta } }));
     }

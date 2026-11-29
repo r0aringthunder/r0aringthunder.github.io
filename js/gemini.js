@@ -50,6 +50,30 @@
 
   /* ---------- helpers ---------- */
   function el(tag, cls, html) { var e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  /** LanguageModel.create, retried a couple of times: right after a (hard) reload Chrome can fail transiently while it is still starting. */
+  async function createRetry(o) {
+    for (var i = 0; ; i++) {
+      try { return await LanguageModel.create(o); }
+      catch (e) {
+        var n = e && e.name;
+        if (i >= 2 || n === "AbortError" || n === "NotAllowedError" || n === "QuotaExceededError" || n === "NotSupportedError" || n === "SecurityError") throw e;
+        await sleep(450 * (i + 1) * (i + 1));
+      }
+    }
+  }
+  /** Chrome may answer "unavailable" for a moment after a reload while its model component wakes up: ask again before believing it. */
+  async function availabilityRetry(opts, waits) {
+    var s = "unavailable";
+    waits = waits || [0, 500, 1400, 3000]; for (var i = 0; i < waits.length; i++) {
+      if (waits[i]) await sleep(waits[i]);
+      try { s = await LanguageModel.availability(opts); } catch (e) { s = "unavailable"; }
+      if (s !== "unavailable") break;
+    }
+    return s;
+  }
+  // Let go of every session when the page goes away, so a hard refresh never starts while the old page still holds the model.
+  addEventListener("pagehide", function () { S.live.forEach(function (l) { try { l.session.destroy(); } catch (e) {} }); S.live.clear(); });
   var toastT;
   function toast(msg, action) {
     ui.toast.innerHTML = esc(msg) + (action ? ' <button type="button">' + esc(action.label) + "</button>" : "");
@@ -125,7 +149,7 @@
     var o = baseOpts(chat); o.initialPrompts = [{ role: "system", content: systemText(chat) }].concat(history(chat));
     if (monitor) o.monitor = function (m) { m.addEventListener("downloadprogress", function (e) { monitor(e.loaded); }); };
     if (S.createCtl) o.signal = S.createCtl.signal;
-    var session = await LanguageModel.create(o);
+    var session = await createRetry(o);
     session.addEventListener("contextoverflow", function () {
       chat.overflowed = true; toast("Context overflowed — Chrome dropped the oldest messages.", { label: "compact", run: function () { compact(chat); } });
     });
@@ -348,7 +372,7 @@
   async function autoTitle(chat) {
     chat.aiTitled = true;
     try {
-      var t = await LanguageModel.create(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "Reply with a 2 to 5 word title for the chat. No quotes, no punctuation, no preamble." }] }));
+      var t = await createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "Reply with a 2 to 5 word title for the chat. No quotes, no punctuation, no preamble." }] }));
       var first = chat.messages[0].text.slice(0, 300), title = (await t.prompt("Title for a chat that starts: " + first)).replace(/["\n.]/g, "").trim(); t.destroy();
       if (title && title.length < 60 && chat.titleAuto) { chat.title = title; if (S.chat && S.chat.id === chat.id) ui.title.value = title; save(chat); }
     } catch (e) {}
@@ -377,7 +401,7 @@
     try {
       var summary = chat.summary || "", parts = chunks(transcript(fold), caps.win);
       for (var i = 0; i < parts.length; i++) {
-        var t = await LanguageModel.create(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "You write compact, factual summaries of conversations so the conversation can continue with far less context. Keep names, numbers, decisions, preferences, open questions and any code or commands that still matter. Plain text, no preamble." }] }));
+        var t = await createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "You write compact, factual summaries of conversations so the conversation can continue with far less context. Keep names, numbers, decisions, preferences, open questions and any code or commands that still matter. Plain text, no preamble." }] }));
         try { summary = (await t.prompt("Existing summary (may be empty):\n" + (summary || "(none)") + "\n\nNew messages to merge in:\n" + parts[i] + "\n\nWrite the updated summary in at most 250 words.")).trim(); } finally { t.destroy(); }
       }
       fold.forEach(function (m) { m.compacted = true; }); chat.summary = summary; chat.compactions = (chat.compactions || 0) + 1; chat.overflowed = false;
@@ -639,15 +663,17 @@
   async function startModel() {
     banner("", '<div class="g-spin"></div><div style="flex:1"><b id="g-load-t">Preparing the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
     S.createCtl = new AbortController(); $("#g-dl-cancel").addEventListener("click", function () { S.createCtl.abort(); });
+    // If Chrome is slow to bring the model up (common right after a hard refresh), say so and offer a clean restart.
+    var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); if (t && !S.ready) t.textContent = "Taking longer than usual — Chrome may still be loading the model…"; if (c) c.textContent = "restart"; }, 12000);
     try {
       await ensureSession(S.chat, function (loaded) {
         var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"), ti = $("#g-load-t");
         if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
         if (ti && p >= 1) ti.textContent = "Starting the model…";   // after the download Chrome still loads it into memory
       });
-      S.ready = true; S.createCtl = null; banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
+      clearTimeout(slow); S.ready = true; S.createCtl = null; banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
     } catch (e) {
-      S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
+      clearTimeout(slow); S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
       banner("bad", '<i class="bi bi-exclamation-triangle"></i><div><b>Couldn’t start the model</b><br>' + esc((e && e.message) || String(e)) + '</div><button class="btn btn-sm" id="g-retry" type="button">try again</button>'); $("#g-retry").addEventListener("click", startModel);
       setBadge("error", "bad"); diag("model", "Model", (e && e.name) || "error", "bad");
     }
@@ -663,9 +689,10 @@
     }
     caps.api = true; diag("api", "Prompt API", "present", "ok");
     var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
-    try { caps.avail = await LanguageModel.availability(TXT); } catch (e) { caps.avail = "unavailable"; }
-    async function has(type) { try { return (await LanguageModel.availability({ expectedInputs: [{ type: "text", languages: ["en"] }, { type: type }], expectedOutputs: TXT.expectedOutputs })) !== "unavailable"; } catch (e) { return false; } }
-    caps.img = caps.avail !== "unavailable" && await has("image"); caps.audio = caps.avail !== "unavailable" && await has("audio");
+    banner("", '<div class="g-spin"></div><div><b>Checking the on-device model…</b></div>');
+    caps.avail = await availabilityRetry(TXT);
+    async function has(type) { return (await availabilityRetry({ expectedInputs: [{ type: "text", languages: ["en"] }, { type: type }], expectedOutputs: TXT.expectedOutputs }, [0, 700])) !== "unavailable"; }
+    if (caps.avail !== "unavailable") { var both = await Promise.all([has("image"), has("audio")]); caps.img = both[0]; caps.audio = both[1]; } else { caps.img = caps.audio = false; }
     try { caps.params = typeof LanguageModel.params === "function" ? await LanguageModel.params() : null; } catch (e) { caps.params = null; }
     diag("avail", "Text model", caps.avail, caps.avail === "available" ? "ok" : caps.avail === "unavailable" ? "bad" : "warn");
     diag("img", "Image input", caps.img ? "supported" : "no", caps.img ? "ok" : "warn"); diag("audio", "Audio input", caps.audio ? "supported" : "no", caps.audio ? "ok" : "warn");
@@ -679,7 +706,8 @@
       $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
     } else {
       setBadge("unavailable on this device", "bad"); lock(true);
-      banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>LanguageModel.availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + "</div>"); bannerWire();
+      banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>LanguageModel.availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + '</div><button class="btn btn-sm" id="g-again" type="button"><i class="bi bi-arrow-repeat"></i> check again</button>'); bannerWire();
+      $("#g-again").addEventListener("click", function () { init(true); });
     }
   }
   var booted2 = false;

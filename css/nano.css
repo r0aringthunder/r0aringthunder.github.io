@@ -27,23 +27,48 @@
 .nano-ask button { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer; display: grid; place-items: center; flex: none; } .nano-ask button:hover { background: var(--accent-2); }
 .nano-foot { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; font: 11.5px var(--mono); color: var(--dim); }
 
-/* describe (inside the dark lightbox) */
-.nano-desc { margin-top: 18px; padding-top: 16px; border-top: 1px dashed #2a2a2a; color: #cfcfc9; }
-.nano-go { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 99px; border: 1px solid #ff5a36; background: rgba(255, 90, 54, .12); color: #ff8a6e; font: 500 12px var(--mono); cursor: pointer; transition: .15s; } .nano-go:hover { background: rgba(255, 90, 54, .22); } .nano-go:disabled { opacity: .6; cursor: progress; }
-.nano-out { margin-top: 14px; font: 13px/1.6 var(--sans); animation: nano-rise .4s both; }
-.nano-working { display: flex; align-items: center; gap: 10px; font: 12px var(--mono); color: #ffb347; }
-.nano-desc .nano-skel { background: #232323; } .nano-desc .nano-skel::after { background: linear-gradient(90deg, transparent, rgba(255,255,255,.1), transparent); }
-.nano-sum { margin: 0 0 12px; color: #fff; font-size: 14px; }
-.nano-row { display: grid; grid-template-columns: 18px 82px 1fr; gap: 6px; align-items: baseline; padding: 6px 0; border-bottom: 1px dashed #262626; } .nano-row i { color: #ff8a6e; } .nano-row span { font: 11px var(--mono); color: #77746b; text-transform: uppercase; letter-spacing: .08em; } .nano-row b { font-weight: 400; color: #d8d8d2; }
-.nano-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; } .nano-tags span { font: 11px var(--mono); padding: 2px 8px; border-radius: 6px; background: #1c1c1d; border: 1px solid #2c2c2c; color: #b9b9b2; }
-.nano-alt { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 9px; background: #151516; border: 1px solid #272727; } .nano-alt > div { flex: 1; min-width: 0; } .nano-alt small, .nano-edit small { display: block; font: 10.5px var(--mono); color: #77746b; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 2px; } .nano-alt p { margin: 0; color: #e2e2dc; }
-.nano-copy { border: 1px solid #2c2c2c; background: #1c1c1d; color: #aaa; border-radius: 7px; width: 28px; height: 28px; cursor: pointer; flex: none; } .nano-copy:hover { color: #fff; border-color: #ff5a36; }
-.nano-edit { display: flex; gap: 10px; margin-top: 10px; padding: 10px 12px; border-radius: 9px; border: 1px dashed #333; color: #cfcfc9; } .nano-edit i { color: #ffb347; margin-top: 3px; }
-.nano-note { margin-top: 10px; font: 11.5px/1.5 var(--mono); color: #77746b; }
+/* shared: the pill button and the "working" state */
+.nano-go { display: inline-flex; align-items: center; gap: 8px; padding: 8px 15px; border-radius: 99px; border: 1px solid #ff5a36; background: rgba(255, 90, 54, .12); color: #ff8a6e; font: 500 12.5px var(--mono); cursor: pointer; transition: background .2s, transform .2s, box-shadow .2s; } .nano-go:hover { background: rgba(255, 90, 54, .22); } .nano-go:disabled { opacity: .6; cursor: progress; }
+.nano-out { font: 13px/1.6 var(--sans); } .nano-working { display: flex; align-items: center; gap: 12px; font: 12.5px var(--mono); color: var(--muted); }
+.nano-orb { width: 12px; height: 12px; flex: none; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffd2c4, #ff5a36 55%, #7a1f0a); box-shadow: 0 0 0 0 rgba(255, 90, 54, .6); animation: nano-pulse 1.6s ease-out infinite; }
+@keyframes nano-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 90, 54, .55); } 70%, 100% { box-shadow: 0 0 0 12px rgba(255, 90, 54, 0); } }
+.nano-step { transition: opacity .22s, transform .22s; display: inline-block; } .nano-step.out { opacity: 0; transform: translateY(-4px); }
+
+/* describe a photo — lives in the dark lightbox panel */
+.nano-desc { margin-top: 20px; padding: 16px; border-radius: 14px; color: #d6d6d0; font-family: var(--sans);
+  background: linear-gradient(#131314, #131314) padding-box, linear-gradient(140deg, rgba(255, 90, 54, .7), #2b2b2d 35%, #2b2b2d 65%, rgba(255, 170, 70, .45)) border-box; border: 1px solid transparent; animation: nano-rise .45s cubic-bezier(.2, .8, .2, 1) both; }
+.nano-desc.is-busy { background: linear-gradient(#131314, #131314) padding-box, linear-gradient(140deg, #ff5a36, #ffb347, #ff5a36) border-box; background-size: 100% 100%, 200% 200%; animation: nano-rise .45s both, nano-border 2.8s linear infinite; }
+@keyframes nano-border { to { background-position: 0 0, 200% 0; } }
+.nano-dh { display: flex; align-items: center; gap: 11px; margin-bottom: 14px; } .nano-dh b { display: block; font: 600 13.5px var(--sans); color: #fff; } .nano-dh small { font: 11px var(--mono); color: #77746b; }
+.nano-spark { width: 30px; height: 30px; flex: none; border-radius: 9px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #ff5a36, #ff9a4a); box-shadow: 0 6px 18px -6px rgba(255, 90, 54, .7); font-size: 14px; }
+.nano-desc .nano-go { display: flex; justify-content: center; width: 100%; padding: 11px 16px; border-radius: 11px; border: 0; color: #fff; font: 600 13px var(--sans); position: relative; overflow: hidden; background: linear-gradient(135deg, #ff5a36, #ff7d4a); box-shadow: 0 8px 24px -10px rgba(255, 90, 54, .8); }
+.nano-desc .nano-go::after { content: ""; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .35) 50%, transparent 70%); transform: translateX(-120%); animation: nano-sheen 3.4s ease-in-out infinite 1s; }
+.nano-desc .nano-go:hover { transform: translateY(-1px); box-shadow: 0 12px 30px -10px rgba(255, 90, 54, .95); } .nano-desc .nano-go:active { transform: none; }
+.nano-desc .nano-go span { position: relative; z-index: 1; display: inline-flex; align-items: center; gap: 8px; }
+@keyframes nano-sheen { 0%, 55% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+.nano-desc .nano-out:not(:empty) { margin-top: 14px; }
+.nano-desc .nano-working { color: #ffb347; } .nano-sk { margin-top: 14px; } .nano-desc .nano-skel { background: #232325; } .nano-skel.m { width: 82%; } .nano-desc .nano-skel::after { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .09), transparent); }
+.nano-res > * { animation: nano-rise .55s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i, 0) * 90ms); }
+.nano-sum { margin: 0 0 14px; padding: 2px 0 2px 14px; border-left: 2px solid #ff5a36; color: #fff; font: 400 14.5px/1.65 var(--sans); }
+.nano-sum span { display: inline-block; opacity: 0; animation: nano-word .45s ease forwards; animation-delay: calc(var(--w) * 26ms + 120ms); } @keyframes nano-word { from { opacity: 0; transform: translateY(5px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.nano-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.nano-tile { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-content: start; padding: 10px 11px; border-radius: 10px; background: #19191b; border: 1px solid #262628; transition: border-color .2s, transform .2s; } .nano-tile:hover { border-color: #ff5a36; transform: translateY(-1px); }
+.nano-tile i { grid-row: span 2; color: #ff8a6e; font-size: 15px; margin-top: 1px; } .nano-tile small { font: 10px var(--mono); color: #77746b; text-transform: uppercase; letter-spacing: .1em; } .nano-tile span { font: 400 12.5px/1.4 var(--sans); color: #e6e6e0; }
+.nano-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0; } .nano-tags span { font: 11px var(--mono); padding: 3px 9px; border-radius: 99px; background: rgba(255, 90, 54, .1); border: 1px solid rgba(255, 90, 54, .28); color: #ff9a80; }
+.nano-alt, .nano-edit { display: flex; gap: 10px; align-items: flex-start; padding: 11px 12px; border-radius: 11px; background: #19191b; border: 1px solid #262628; } .nano-edit { margin-top: 8px; border-style: dashed; }
+.nano-alt > div, .nano-edit > div { flex: 1; min-width: 0; } .nano-alt small, .nano-edit small { display: block; font: 10px var(--mono); color: #77746b; text-transform: uppercase; letter-spacing: .1em; margin-bottom: 3px; } .nano-alt p, .nano-edit p { margin: 0; color: #e2e2dc; font: 13px/1.5 var(--sans); }
+.nano-edit > i { color: #ffb347; margin-top: 2px; }
+.nano-copy { flex: none; width: 30px; height: 30px; border-radius: 8px; border: 1px solid #2f2f31; background: #202022; color: #aaa; cursor: pointer; transition: .15s; } .nano-copy:hover { color: #fff; border-color: #ff5a36; } .nano-copy.ok { color: #4ade80; border-color: #4ade80; }
+.nano-foot2 { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 12px; font: 11px/1.45 var(--mono); color: #6d6a62; }
+.nano-again { flex: none; border: 0; background: none; color: #77746b; font: 11.5px var(--mono); cursor: pointer; padding: 2px 4px; border-radius: 6px; } .nano-again:hover { color: #ff8a6e; }
+.nano-fail { display: flex; gap: 8px; align-items: center; font: 12px var(--mono); color: #ff8a6e; }
 
 /* gallery summary bar */
 .nano-gal { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 14px; }
 .nano-gal .nano-go { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: var(--accent-soft); } .nano-hint { font: 11.5px var(--mono); color: var(--dim); }
 .nano-gal .nano-out { flex-basis: 100%; margin: 4px 0 0; padding: 18px 20px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); font-size: 15px; } .nano-gal .nano-working { color: var(--muted); }
 .nano-prose p { margin: 0 0 10px; } .nano-prose ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; } .nano-prose li::marker { color: var(--accent); }
-@media (prefers-reduced-motion: reduce) { .nano-live, .nano-out, .nano-q, .nano-a { animation: none; } .nano-skel::after, .nano-spin, .nano-caret { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .nano-desc, .nano-desc.is-busy, .nano-res > *, .nano-sum span, .nano-orb, .nano-desc .nano-go::after { animation: none !important; } .nano-sum span { opacity: 1; } .nano-live, .nano-out, .nano-q, .nano-a { animation: none; } .nano-skel::after, .nano-spin, .nano-caret { animation: none; } }
+
+.nano-go[hidden], .nano-again[hidden] { display: none !important; }
+.nano-tile { min-width: 0; } .nano-tile span { overflow-wrap: anywhere; }

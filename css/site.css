@@ -188,11 +188,17 @@ details.more p { margin-top: 10px; color: var(--muted); }
 .lb.open { display: flex; }
 .lb { overflow-y: auto; } .lb-in img { max-width: 100%; } .lb-meta { max-height: 86vh; overflow-y: auto; scrollbar-width: thin; }
 @media (max-width: 860px) { .lb { align-items: flex-start; } .lb-in { max-height: none !important; } .lb-in img { max-height: 58vh !important; } .lb-meta { max-height: none !important; } }
-.lb-in { display: grid; grid-template-columns: minmax(0,1fr) 260px; gap: 20px; max-width: 1100px; width: 100%; max-height: 90vh; }
+.lb-in { display: grid; grid-template-columns: minmax(0,1fr) 330px; gap: 20px; max-width: 1100px; width: 100%; max-height: 90vh; }
 .lb-in img { max-height: 86vh; width: auto; margin: auto; object-fit: contain; border-radius: 3px; }
 .lb-meta { font: 12px/1.8 var(--mono); color: #aaa; border-left: 1px solid #2a2a2a; padding-left: 18px; align-self: center; }
 .lb-meta h4 { margin: 0 0 10px; font: 600 14px var(--mono); color: #fff; }
-.lb-meta div { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed #2a2a2a; } .lb-meta span:first-child { color: #77746b; }
+.lb-meta .lb-r { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px dashed #2a2a2a; } .lb-meta .lb-r span:first-child { color: #77746b; }
+.lb-fig { margin: 0; position: relative; justify-self: center; align-self: center; line-height: 0; max-width: 100%; border-radius: 3px; overflow: hidden; }
+.lb-scan { position: absolute; left: 0; right: 0; top: 0; height: 22%; opacity: 0; pointer-events: none; background: linear-gradient(180deg, transparent, rgba(255,90,54,.26) 72%, rgba(255,170,130,.85)); border-bottom: 1.5px solid #ff8a6e; box-shadow: 0 6px 24px rgba(255,90,54,.5); transform: translateY(-100%); }
+.lb.nano-busy .lb-scan { opacity: 1; animation: lb-scan 2.4s cubic-bezier(.45,.05,.55,.95) infinite; } .lb.nano-busy .lb-fig { box-shadow: 0 0 0 1px rgba(255,90,54,.5), 0 0 70px -12px rgba(255,90,54,.55); }
+.lb-fig img { transition: filter .6s; } .lb.nano-busy .lb-fig img { filter: saturate(.85) brightness(.92); }
+@keyframes lb-scan { 0% { transform: translateY(-100%); } 100% { transform: translateY(460%); } }
+@media (prefers-reduced-motion: reduce) { .lb.nano-busy .lb-scan { animation: none; transform: none; opacity: .5; } }
 .lb-x { position: absolute; top: 16px; right: 16px; }
 
 /* Palette */

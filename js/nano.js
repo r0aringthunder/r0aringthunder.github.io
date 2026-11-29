@@ -68,18 +68,48 @@
   /* ---------- the model ---------- */
   Nano.supported = function () { return "LanguageModel" in self; };
   var statusCache = {};
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  /** Where the model stands: available | downloadable | downloading | unavailable | unsupported.
+      Right after a reload Chrome can answer "unavailable" for a moment while its model component wakes up, so an
+      "unavailable" text answer is asked again a few times before it is believed (and never cached while it is doubtful). */
   Nano.status = function (kind) {
     kind = kind === "image" ? "image" : "text";
     if (!Nano.supported()) return Promise.resolve("unsupported");
-    return statusCache[kind] || (statusCache[kind] = LanguageModel.availability(kind === "image" ? IMG : TXT).catch(function () { return "unavailable"; }));
+    if (statusCache[kind]) return statusCache[kind];
+    var p = (async function () {
+      var waits = kind === "text" ? [0, 500, 1400, 3000] : [0], s = "unavailable";
+      for (var i = 0; i < waits.length; i++) {
+        if (waits[i]) await sleep(waits[i]);
+        try { s = await LanguageModel.availability(kind === "image" ? IMG : TXT); } catch (e) { s = "unavailable"; }
+        if (s !== "unavailable") break;
+      }
+      if (s === "unavailable") delete statusCache[kind];       // don't remember a doubtful "no"
+      return s;
+    })();
+    return (statusCache[kind] = p);
+  };
+  /** LanguageModel.create with a couple of retries for the transient failures Chrome gives while it is still starting. */
+  Nano.createRaw = async function (opts) {
+    for (var i = 0; ; i++) {
+      try { return await LanguageModel.create(opts); }
+      catch (e) {
+        var n = e && e.name;
+        if (i >= 2 || n === "AbortError" || n === "NotAllowedError" || n === "QuotaExceededError" || n === "NotSupportedError" || n === "SecurityError") throw e;
+        await sleep(450 * (i + 1) * (i + 1));
+      }
+    }
   };
   Nano.create = function (o) {
     o = o || {}; var opts = Object.assign({}, o.image ? IMG : TXT);
     if (o.system) opts.initialPrompts = [{ role: "system", content: o.system }];
     if (o.signal) opts.signal = o.signal;
     if (o.onProgress) opts.monitor = function (m) { m.addEventListener("downloadprogress", function (e) { o.onProgress(e.loaded > 1 ? e.loaded / 100 : e.loaded); }); };
-    statusCache = {}; return LanguageModel.create(opts);
+    statusCache = {};
+    return Nano.createRaw(opts).then(function (s) { live.push(s); return s; });
   };
+  // Release every session when the page goes away, so a hard refresh never starts while the old page still holds the model.
+  var live = [];
+  addEventListener("pagehide", function () { live.forEach(function (s) { try { s.destroy(); } catch (e) {} }); live = []; });
   /** Streams a reply, working whether the browser sends deltas or the full text so far. Resolves with the final text. */
   Nano.stream = async function (session, input, o) {
     o = o || {}; var acc = "", mode = null, prev = null, po = { signal: o.signal };
@@ -162,26 +192,39 @@
 
   /* ---------- component: describe a photo in the lightbox ---------- */
   var PHOTO_SCHEMA = { type: "object", properties: { summary: { type: "string" }, subject: { type: "string" }, light: { type: "string" }, mood: { type: "string" }, composition: { type: "string" }, tags: { type: "array", items: { type: "string" }, maxItems: 6 }, alt_text: { type: "string" }, edit_idea: { type: "string" } }, required: ["summary", "subject", "light", "mood", "composition", "tags", "alt_text", "edit_idea"], additionalProperties: false };
-  var describeCtl = null;
+  var describeCtl = null, stepTimer = 0;
+  var STEPS = ["Looking at the photo…", "Reading the light and colour…", "Thinking about mood and composition…", "Writing it up…"];
+  function words(text) { return text.split(/\s+/).filter(Boolean).map(function (w, i) { return '<span style="--w:' + i + '">' + esc(w) + "</span>"; }).join(" "); }
   function describeCard(r, mode) {
-    var rows = [["bi-bullseye", "subject", r.subject], ["bi-brightness-high", "light", r.light], ["bi-emoji-smile", "mood", r.mood], ["bi-grid-3x3", "composition", r.composition]];
-    return '<p class="nano-sum">' + esc(r.summary) + "</p>" + rows.map(function (x) { return x[2] ? '<div class="nano-row"><i class="bi ' + x[0] + '"></i><span>' + x[1] + "</span><b>" + esc(x[2]) + "</b></div>" : ""; }).join("") +
-      '<div class="nano-tags">' + (r.tags || []).map(function (t) { return "<span>#" + esc(String(t).replace(/^#/, "")) + "</span>"; }).join("") + "</div>" +
-      '<div class="nano-alt"><div><small>alt text</small><p>' + esc(r.alt_text) + '</p></div><button type="button" class="nano-copy" data-text="' + esc(r.alt_text) + '" aria-label="Copy alt text"><i class="bi bi-clipboard"></i></button></div>' +
-      (r.edit_idea ? '<div class="nano-edit"><i class="bi bi-sliders"></i><span><small>edit idea</small>' + esc(r.edit_idea) + "</span></div>" : "") + (mode === "meta" ? '<div class="nano-note">Described from the title and tags — the photo itself couldn’t be read here.</div>' : "");
+    var tiles = [["bi-bullseye", "Subject", r.subject], ["bi-brightness-high", "Light", r.light], ["bi-emoji-smile", "Mood", r.mood], ["bi-grid-3x3", "Composition", r.composition]].filter(function (x) { return x[2]; });
+    return '<div class="nano-res">' +
+      '<blockquote class="nano-sum" style="--i:0">' + words(r.summary) + "</blockquote>" +
+      '<div class="nano-tiles" style="--i:1">' + tiles.map(function (x) { return '<div class="nano-tile"><i class="bi ' + x[0] + '"></i><small>' + x[1] + "</small><span>" + esc(x[2]) + "</span></div>"; }).join("") + "</div>" +
+      ((r.tags || []).length ? '<div class="nano-tags" style="--i:2">' + r.tags.map(function (t) { return "<span>#" + esc(String(t).replace(/^#/, "")) + "</span>"; }).join("") + "</div>" : "") +
+      '<div class="nano-alt" style="--i:3"><div><small>Alt text</small><p>' + esc(r.alt_text) + '</p></div><button type="button" class="nano-copy" data-text="' + esc(r.alt_text) + '" aria-label="Copy alt text"><i class="bi bi-clipboard"></i></button></div>' +
+      (r.edit_idea ? '<div class="nano-edit" style="--i:4"><i class="bi bi-sliders"></i><div><small>Edit idea</small><p>' + esc(r.edit_idea) + "</p></div></div>" : "") +
+      '<div class="nano-foot2" style="--i:5"><span>' + (mode === "meta" ? "Described from the title and tags — the photo itself couldn’t be read here." : "Generated on your device. Nothing was uploaded.") + '</span><button type="button" class="nano-again"><i class="bi bi-arrow-repeat"></i> Again</button></div></div>';
   }
   async function mountDescribe(d) {
     var st = await Nano.status(); if (st === "unsupported" || st === "unavailable") return;
-    var box = document.createElement("div"); box.className = "nano-desc"; d.meta.appendChild(box);
-    var key = "wdm:describe:" + d.btn.dataset.src, cached = store("sessionStorage", key);
+    var lb = d.meta.closest(".lb"); if (lb) lb.classList.remove("nano-busy"); clearInterval(stepTimer);
     if (describeCtl) describeCtl.abort(); describeCtl = null;
-    var go = document.createElement("button"); go.type = "button"; go.className = "nano-go"; go.innerHTML = '<i class="bi bi-stars"></i> describe with AI'; box.appendChild(go);
-    var out = document.createElement("div"); out.className = "nano-out"; box.appendChild(out);
-    box.addEventListener("click", function (e) { var c = e.target.closest(".nano-copy"); if (c) { try { navigator.clipboard.writeText(c.dataset.text); c.innerHTML = '<i class="bi bi-check2"></i>'; } catch (x) {} } });
-    if (cached) { go.hidden = true; out.innerHTML = describeCard(cached.r, cached.mode); return; }
-    go.addEventListener("click", async function () {
-      go.hidden = true; var ctl = describeCtl = new AbortController(), title = d.btn.dataset.title || "", alt = d.btn.dataset.alt || "";
-      out.innerHTML = '<div class="nano-working"><span class="nano-spin"></span><span id="nano-step">' + (st === "available" ? "Looking at the photo on your device…" : "Preparing the model…") + '</span></div><span class="nano-skel"></span><span class="nano-skel s"></span><span class="nano-skel"></span>';
+    var key = "wdm:describe:" + d.btn.dataset.src, cached = store("sessionStorage", key);
+    var box = document.createElement("section"); box.className = "nano-desc"; box.setAttribute("aria-label", "AI description");
+    box.innerHTML = '<div class="nano-dh"><span class="nano-spark"><i class="bi bi-stars"></i></span><div><b>AI description</b><small>on-device · Gemini Nano</small></div></div><button type="button" class="nano-go"><span><i class="bi bi-stars"></i> Describe this photo</span></button><div class="nano-out" aria-live="polite"></div>';
+    d.meta.appendChild(box); var go = $(".nano-go", box), out = $(".nano-out", box);
+    box.addEventListener("click", function (e) {
+      var c = e.target.closest(".nano-copy"); if (c) { try { navigator.clipboard.writeText(c.dataset.text); c.classList.add("ok"); c.innerHTML = '<i class="bi bi-check2"></i>'; setTimeout(function () { c.classList.remove("ok"); c.innerHTML = '<i class="bi bi-clipboard"></i>'; }, 1600); } catch (x) {} return; }
+      if (e.target.closest(".nano-again")) { try { sessionStorage.removeItem(key); } catch (x) {} run(); }
+    });
+    function working(label) {
+      var i = 0; out.innerHTML = '<div class="nano-working"><span class="nano-orb"></span><span class="nano-step" id="nano-step">' + esc(label || STEPS[0]) + '</span></div><div class="nano-sk"><span class="nano-skel"></span><span class="nano-skel s"></span><span class="nano-skel m"></span></div>';
+      if (label) return; stepTimer = setInterval(function () { var s = $("#nano-step", out); if (!s) return clearInterval(stepTimer); s.classList.add("out"); setTimeout(function () { i = (i + 1) % STEPS.length; s.textContent = STEPS[i]; s.classList.remove("out"); }, 220); }, 2100);
+    }
+    function done() { clearInterval(stepTimer); if (lb) lb.classList.remove("nano-busy"); }
+    async function run() {
+      if (describeCtl) describeCtl.abort(); var ctl = describeCtl = new AbortController(), title = d.btn.dataset.title || "", alt = d.btn.dataset.alt || "";
+      go.hidden = true; box.classList.add("is-busy"); if (lb) lb.classList.add("nano-busy"); working(st === "available" ? null : "Preparing the model…");
       try {
         var session, mode = "image", blob = null, ist = await Nano.status("image");
         if (ist === "available" || ist === "downloadable") blob = await Nano.imageBlob(d.btn.dataset.src);
@@ -189,11 +232,16 @@
         else { mode = "meta"; session = await Nano.create({ signal: ctl.signal, onProgress: function (p) { var s = $("#nano-step", out); if (s) s.textContent = "Downloading the model… " + Math.round(p * 100) + "%"; }, system: "You write careful photo descriptions from the information given. Never invent details beyond it." }); }
         var input = mode === "image" ? [{ role: "user", content: [{ type: "text", value: "Analyse this photograph. Title: " + (title || "untitled") + (alt ? ". Existing alt text: " + alt : "") + ". Keep every field short and concrete." }, { type: "image", value: blob }] }]
           : "Describe a photo from this information. Title: " + (title || "untitled") + ". Alt text: " + (alt || "none") + ". Category: " + (d.btn.dataset.note || "n/a") + ". Keep every field short.";
-        var raw = await session.prompt(input, { signal: ctl.signal, responseConstraint: PHOTO_SCHEMA }), r = JSON.parse(raw); session.destroy();
-        out.innerHTML = describeCard(r, mode); store("sessionStorage", key, { r: r, mode: mode });
+        var r = JSON.parse(await session.prompt(input, { signal: ctl.signal, responseConstraint: PHOTO_SCHEMA })); session.destroy();
+        if (ctl.signal.aborted) return; done(); box.classList.remove("is-busy"); out.innerHTML = describeCard(r, mode); store("sessionStorage", key, { r: r, mode: mode });
         try { if (window.posthog && posthog.capture) posthog.capture("nano_describe_photo", { mode: mode }); } catch (e) {}
-      } catch (e) { if (e && e.name === "AbortError") return; out.innerHTML = '<div class="nano-note">Couldn’t describe this one on your device.</div>'; go.hidden = false; go.innerHTML = '<i class="bi bi-arrow-repeat"></i> try again'; }
-    });
+      } catch (e) {
+        if (e && e.name === "AbortError") return; done(); box.classList.remove("is-busy");
+        out.innerHTML = '<div class="nano-fail"><i class="bi bi-exclamation-circle"></i><span>Couldn’t describe this one on your device.</span></div>'; go.hidden = false; go.innerHTML = '<span><i class="bi bi-arrow-repeat"></i> Try again</span>';
+      }
+    }
+    go.addEventListener("click", run);
+    if (cached) { go.hidden = true; out.innerHTML = describeCard(cached.r, cached.mode); }
   }
 
   /* ---------- component: summarize a gallery ---------- */
