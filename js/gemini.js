@@ -251,8 +251,9 @@
     return t.replace(/[{}"\[\]]/g, "").slice(0, 44);
   }
   function prettyResult(c) { var t = c.result !== undefined ? c.result : c.text; if (typeof t === "string") { try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return t; } } return JSON.stringify(t, null, 2); }
+  function sigOfCalls(calls) { return (calls || []).map(function (c) { return c.name + ":" + c.st; }).join(","); }
   function callsHtml(calls) {
-    return '<div class="g-calls">' + calls.map(function (c) {
+    return '<div class="g-calls" data-sig="' + esc(sigOfCalls(calls)) + '">' + calls.map(function (c) {
       var line = Object.keys(c.args || {}).map(function (k) { return k + ": " + c.args[k]; }).join(", ");
       var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> ' + esc(c.error || "failed") + "</span>";
       var net = c.host ? '<span class="g-call-net" title="This tool sent a request to ' + esc(c.host) + '"><i class="bi bi-globe2"></i> ' + esc(c.host) + "</span>" : "";
@@ -291,7 +292,14 @@
       body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
       hydrate(body); return;
     }
-    var html = (m.tools && m.tools.length ? callsHtml(m.tools) : "") + (m.json ? Md.code("json", m.json) : Md.render(m.text || ""));
+    var calls = m.tools && m.tools.length ? callsHtml(m.tools) : "", ans = m.json ? Md.code("json", m.json) : Md.render(m.text || ""), html = calls + ans;
+    if (!final) {
+      // While text streams in, only the answer is rewritten. The tool cards stay as they are (rebuilding them every few
+      // milliseconds made them flash and lose their open/closed state) and are replaced only when a call changes.
+      var ex = $(".g-calls", body), a = $(".g-ans", body);
+      if (a && ((!calls && !ex) || (ex && ex.dataset.sig === sigOfCalls(m.tools)))) { a.innerHTML = ans + '<span class="g-caret"></span>'; return; }
+      body.innerHTML = calls + '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'; return;
+    }
     if (final) {
       var meta = [];
       if (m.tokens) meta.push("+" + fmt(m.tokens) + " tok"); if (m.stopped) meta.push("stopped"); if (m.constraint) meta.push(m.constraint);

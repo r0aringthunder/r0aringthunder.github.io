@@ -211,7 +211,7 @@ html.embed .g-mobile-only, html.embed .g-ph { display: grid; }
 
 /* ---- tool calls ---- */
 .g-calls { display: grid; gap: 8px; margin-bottom: 12px; }
-.g-call { border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); overflow: hidden; transition: border-color .2s; animation: pane .25s both; } .g-call[data-st=run] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2)); } .g-call[data-st=err] { border-color: color-mix(in srgb, var(--bad) 40%, var(--line-2)); }
+.g-call { border: 1px solid var(--line-2); border-radius: 12px; background: var(--bg-2); overflow: hidden; transition: border-color .2s; } .g-call[data-st=run] { border-color: color-mix(in srgb, var(--accent) 55%, var(--line-2)); } .g-call[data-st=err] { border-color: color-mix(in srgb, var(--bad) 40%, var(--line-2)); }
 .g-call summary { display: flex; align-items: center; gap: 9px; padding: 9px 12px; cursor: pointer; list-style: none; font: 12.5px var(--mono); min-width: 0; } .g-call summary::-webkit-details-marker { display: none; }
 .g-call summary > i { color: var(--accent); flex: none; } .g-call summary b { font-weight: 600; flex: none; } .g-call summary code { background: none; border: 0; padding: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .g-call-st { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; } .g-call-st.ok { color: var(--ok); } .g-call-st.err { color: var(--bad); } .g-call-st.run { color: var(--accent); }
