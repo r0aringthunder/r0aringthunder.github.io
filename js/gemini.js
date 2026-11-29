@@ -85,8 +85,16 @@
   function ago(t) {
     var s = (Date.now() - t) / 1000; if (s < 60) return "now"; if (s < 3600) return Math.floor(s / 60) + "m"; if (s < 86400) return Math.floor(s / 3600) + "h"; return Math.floor(s / 86400) + "d";
   }
-  function atBottom() { return ui.log.scrollHeight - ui.log.scrollTop - ui.log.clientHeight < 90; }
-  function toBottom() { ui.log.scrollTop = ui.log.scrollHeight; }
+  /* Follow the newest text only while the reader is at the bottom: scroll up and it lets go (a "latest" button appears),
+     scroll back down or press the button and it follows again. The log never animates its scroll, so manual scrolling
+     is never fought by an animation while text streams in. */
+  function gap() { return ui.log.scrollHeight - ui.log.scrollTop - ui.log.clientHeight; }
+  function atBottom() { return S.stick !== false; }
+  function toBottom(force) { if (force) S.stick = true; if (S.stick !== false || force) { ui.log.scrollTop = ui.log.scrollHeight; jumpBtn(); } }
+  function jumpBtn() { var j = $("#g-jump"); if (j) j.hidden = gap() < 160 || !S.busy; }
+  function snapScroll(body) { return $$("pre", body).map(function (p) { return p.scrollLeft; }); }
+  function applyScroll(body, s) { $$("pre", body).forEach(function (p, i) { if (s[i]) p.scrollLeft = s[i]; }); }
+  function pref(k, d) { var v = Store.prefs()[k]; return v === undefined ? d : v; }
   function persona(id) { return PERSONAS.filter(function (p) { return p.id === id; })[0] || null; }
   function dl(name, text, type) { var a = el("a"); a.href = URL.createObjectURL(new Blob([text], { type: type })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
   function save(chat) { if (!Store.save(chat || S.chat)) storageWarn(); renderList(); storageInfo(); }
@@ -333,11 +341,12 @@
     S.ctl = new AbortController(); setBusy(true);
     var session, cons = constraintOptions(chat), prefill = (chat.settings.prefill || "").trim(), st = chat.settings;
     try {
+      if (S.compactP) { setBadge("compacting…", "warn"); await S.compactP.catch(function () {}); }   // never send into a session that compaction is rebuilding
       session = await ensureSession(chat);
 
       // Compact first if this message would push the chat past its threshold.
       var eff = effWin(chat, windowOf(session)), pre = await measure(session, full, cons || undefined);
-      if (st.autoCompact && eff && pre != null && (usageOf(session) + pre) / eff * 100 >= st.compactAt && chat.messages.some(function (m) { return !m.compacted; })) {
+      if (st.autoCompact && !chat.futile && eff && pre != null && (usageOf(session) + pre) / eff * 100 >= st.compactAt && chat.messages.some(function (m) { return !m.compacted; })) {
         toast("Compacting the chat before sending…"); if (await compact(chat, true)) session = await ensureSession(chat);
       }
 
@@ -354,14 +363,20 @@
       if (!opts.retry) { chat.messages.push(um); } else um = opts.retry;
       ui.log.appendChild(msgNode(um, chat.messages.indexOf(um)));
       var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">nano</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
-      toBottom(); ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts();
+      toBottom(true); ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts();
       if (chat.titleAuto && chat.messages.length === 1) setTitle(text.replace(/\s+/g, " ").slice(0, 42), true);
       save(chat);
 
       var parts = [{ type: "text", value: full }].concat(mediaAtts.map(function (a) { return { type: a.kind, value: a.blob }; }));
       var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full;
       var po = Object.assign({ signal: S.ctl.signal }, cons || {}), before = usageOf(session), acc = "", mode = null, prev = null, raf = 0, stopped = false, errMsg = null;
-      function paint() { raf = 0; var stick = atBottom(); fillBody(abody, { role: "assistant", text: (prefill || "") + acc }, false); if (stick) toBottom(); }
+      var lastPaint = 0;
+      function paint() {
+        raf = 0; var now = performance.now(); if (now - lastPaint < 60) { raf = requestAnimationFrame(paint); return; }   // ~16 repaints a second is plenty, and keeps selection and scrolling calm
+        lastPaint = now; var sc = snapScroll(abody);                            // re-rendering rebuilds code blocks: keep their horizontal scroll
+        fillBody(abody, { role: "assistant", text: (prefill || "") + acc }, false); applyScroll(abody, sc);
+        if (pref("autoscroll", true)) toBottom(); else jumpBtn();
+      }
       try {
         if (st.stream) {
           var stream = session.promptStreaming(payload, po);
@@ -379,6 +394,10 @@
           toast("That doesn’t fit — compacting and retrying…");
           if (await compact(chat, true, true)) { abody.parentNode.remove(); chat.messages = chat.messages.filter(function (m) { return m !== um; }); S.ctl = null; setBusy(false); return send(text, { atts: atts, again: true }); }
           errMsg = "That message is too large for this chat’s context. Shorten it or start a new chat.";
+        } else if (e && !opts.rebuilt && (/destroyed/i.test(e.message || "") || e.name === "InvalidStateError")) {
+          // The session was torn down underneath us (compaction, eviction, Chrome reclaiming it): rebuild it from the saved chat and send again.
+          if (raf) cancelAnimationFrame(raf); drop(chat.id); abody.parentNode.remove(); chat.messages = chat.messages.filter(function (m) { return m !== um; });
+          S.ctl = null; setBusy(false); return send(text, { atts: atts, rebuilt: true });
         } else errMsg = e && e.name === "NotSupportedError" ? "This model doesn’t support that input or language: " + (e.message || "") : (e && e.message) || "Something went wrong.";
       }
       if (raf) cancelAnimationFrame(raf);
@@ -395,7 +414,7 @@
   }
   async function afterReply(chat, session) {
     var pct = chat.usage.eff ? chat.usage.used / chat.usage.eff * 100 : 0;
-    if (chat.settings.autoCompact && pct >= chat.settings.compactAt) { toast("Context is " + pct.toFixed(0) + "% full — compacting…"); await compact(chat, true); }
+    if (chat.settings.autoCompact && !chat.futile && pct >= chat.settings.compactAt) { toast("Context is " + pct.toFixed(0) + "% full — compacting…"); await compact(chat, true); }
     if (chat.titleAuto && chat.messages.length === 2 && !chat.aiTitled) autoTitle(chat);
   }
   async function autoTitle(chat) {
@@ -421,22 +440,38 @@
     if (cur.length) out.push(cur.join("\n\n")); return out;
   }
   /** Folds older messages into a running summary (kept in the system prompt) and keeps the last few exchanges word-for-word. */
-  async function compact(chat, auto, force) {
-    if (S.compacting) return false;
+  function compact(chat, auto, force) {
+    // One compaction at a time, and never while a reply is streaming. Everything that sends waits on S.compactP, so a
+    // message can't be sent into a session that compaction is about to destroy and rebuild.
+    if (S.compactP) return S.compactP;
+    if (S.busy && !auto) { toast("Wait for the reply to finish, then compact."); return Promise.resolve(false); }
+    if (!auto) chat.futile = false;
+    S.compactP = compactRun(chat, auto, force).finally(function () { S.compactP = null; });
+    return S.compactP;
+  }
+  async function compactRun(chat, auto, force) {
     var st = chat.settings, active = chat.messages.filter(function (m) { return !m.compacted && !m.error && m.text; });
     var keep = force ? Math.min(st.keep, 1) * 2 : st.keep * 2, fold = active.slice(0, Math.max(0, active.length - keep));
     if (fold.length < 2) { if (!auto) toast("Nothing to compact yet — keep chatting first."); return false; }
     S.compacting = true; var before = chat.usage.used; $("#g-compact-now").disabled = true; setBadge("compacting…", "warn");
     try {
+      // The summary lives inside the chat's budget, so it may take at most ~15% of it (and never more than 250 words).
+      var capWords = Math.max(40, Math.min(250, Math.floor((chat.usage.eff || effWin(chat, caps.win) || 4096) * 0.15)));
       var summary = chat.summary || "", parts = chunks(transcript(fold), caps.win);
       for (var i = 0; i < parts.length; i++) {
         var t = await createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: "You write compact, factual summaries of conversations so the conversation can continue with far less context. Keep names, numbers, decisions, preferences, open questions and any code or commands that still matter. Plain text, no preamble." }] }));
-        try { summary = (await t.prompt("Existing summary (may be empty):\n" + (summary || "(none)") + "\n\nNew messages to merge in:\n" + parts[i] + "\n\nWrite the updated summary in at most 250 words.")).trim(); } finally { t.destroy(); }
+        try { summary = (await t.prompt("Existing summary (may be empty):\n" + (summary || "(none)") + "\n\nNew messages to merge in:\n" + parts[i] + "\n\nWrite the updated summary in at most " + capWords + " words.")).trim(); } finally { t.destroy(); }
       }
       fold.forEach(function (m) { m.compacted = true; }); chat.summary = summary; chat.compactions = (chat.compactions || 0) + 1; chat.overflowed = false;
       drop(chat.id); var s = await ensureSession(chat); syncUsage(chat, s); save(chat);
       if (S.chat && S.chat.id === chat.id) { renderChat(); drawMeters(); syncPanel(); }
-      toast("Compacted " + fold.length + " messages: " + fmt(before) + " → " + fmt(chat.usage.used) + " tokens.");
+      var pct = chat.usage.eff ? chat.usage.used / chat.usage.eff * 100 : 0;
+      if (pct >= st.compactAt) {
+        // Compacting can't get under the threshold (the budget is too small for the system prompt, summary and the kept
+        // exchanges): stop doing it automatically, instead of destroying and rebuilding the session after every message.
+        chat.futile = true; save(chat);
+        toast("Compacted, but this chat is still at " + pct.toFixed(0) + "% of its budget. Raise the budget or lower “Keep verbatim”. Auto-compaction is paused.");
+      } else { chat.futile = false; toast("Compacted " + fold.length + " messages: " + fmt(before) + " → " + fmt(chat.usage.used) + " tokens."); }
       return true;
     } catch (e) { toast("Couldn’t compact: " + ((e && e.message) || e)); return false; }
     finally { S.compacting = false; $("#g-compact-now").disabled = false; if (S.ready) setBadge("model ready · on-device", "ok"); }
@@ -550,7 +585,7 @@
     return function () { r.value = get(); v.textContent = show(+r.value); };
   }
   var syncers = [];
-  function setSet(fn) { fn(S.chat.settings); save(); drawMeters(); }
+  function setSet(fn) { fn(S.chat.settings); S.chat.futile = false; save(); drawMeters(); }   // a changed setting deserves another try at auto-compaction
   function syncPanel() {
     var chat = S.chat; if (!chat) return;
     syncers.forEach(function (f) { f(); });
@@ -579,7 +614,16 @@
     tabs.forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
     $$(".g-pane").forEach(function (p) { p.hidden = p.dataset.pane !== t; }); Store.setPref("tab", t);
   }
+  /** Display options live in the browser, not in a chat: they follow you to every chat. */
+  function applyView() { $(".g-app").classList.toggle("nowrap", pref("wrap", true) === false); }
+  function initView() {
+    [["#s-wrap", "wrap"], ["#s-autoscroll", "autoscroll"]].forEach(function (x) {
+      var c = $(x[0]); c.checked = pref(x[1], true) !== false;
+      c.addEventListener("change", function () { Store.setPref(x[1], c.checked); applyView(); if (x[1] === "autoscroll" && c.checked) toBottom(true); });
+    }); applyView();
+  }
   function initPanel() {
+    initView();
     $$(".g-tabs button").forEach(function (b, i, all) {
       b.addEventListener("click", function () { setTab(b.dataset.tab); });
       b.addEventListener("keydown", function (e) { var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return; var n = all[(i + d + all.length) % all.length]; n.focus(); setTab(n.dataset.tab); });
@@ -610,9 +654,13 @@
     syncers.push(bindRange("#s-keep", "#s-keep-v", function () { return S.chat.settings.keep; }, function (v) { setSet(function (st) { st.keep = v; }); }, function (v) { return v + (v === 1 ? " exchange" : " exchanges"); }));
     // Per-chat context budget: from 512 tokens up to the model's whole window (= auto).
     var br = $("#s-budget"), bv = $("#s-budget-v");
-    function bshow() { var max = +br.max; bv.textContent = +br.value >= max ? "auto · " + fmt(max) : fmt(+br.value) + " tokens"; }
+    var MIN_BUDGET = 1024;   // below this there's no room for the system prompt + a summary + the kept exchanges, so compaction can't help
+    function bshow() { var max = +br.max; bv.textContent = +br.value >= max ? "auto · " + fmt(max) : fmt(+br.value) + " tokens"; $("#s-budget-warn").hidden = +br.value >= 2048 || +br.value >= max; }
     br.addEventListener("input", bshow); br.addEventListener("change", function () { var max = +br.max; setSet(function (st) { st.budget = +br.value >= max ? null : +br.value; }); S.chat.usage.eff = effWin(S.chat, S.chat.usage.win); save(); drawMeters(); });
-    syncers.push(function () { var max = caps.win || S.chat.usage.win || 6144; br.min = Math.min(512, max); br.max = max; br.step = 1; br.value = S.chat.settings.budget ? Math.min(S.chat.settings.budget, max) : max; bshow(); });
+    syncers.push(function () { var max = caps.win || S.chat.usage.win || 6144; br.min = Math.min(MIN_BUDGET, max); br.max = max; br.step = 1;
+      var b = S.chat.settings.budget;
+      if (b && b < +br.min) { S.chat.settings.budget = b = +br.min; S.chat.futile = false; S.chat.usage.eff = effWin(S.chat, S.chat.usage.win); save(); toast("Raised this chat’s budget to " + fmt(b) + " tokens — a smaller one can’t hold the system prompt and a summary."); }
+      br.value = b ? Math.min(b, max) : max; bshow(); });
     $("#g-compact-now").addEventListener("click", function () { compact(S.chat, false); });
     $("#g-append-btn").addEventListener("click", appendContext);
 
@@ -638,6 +686,11 @@
     ui.attach.addEventListener("click", function () { ui.file.click(); }); ui.file.addEventListener("change", function () { addAtt(ui.file.files); ui.file.value = ""; });
     ui.mic.addEventListener("click", toggleRec);
     ui.input.addEventListener("paste", function (e) { var f = [].slice.call(e.clipboardData.files || []); if (f.length) { e.preventDefault(); addAtt(f); } });
+    // Reading position: leave the bottom and auto-follow lets go; come back (or press "latest") and it follows again.
+    ui.log.addEventListener("scroll", function () { S.stick = gap() < 48; jumpBtn(); }, { passive: true });
+    ui.log.addEventListener("wheel", function (e) { if (e.deltaY < 0) { S.stick = false; jumpBtn(); } }, { passive: true });
+    ui.log.addEventListener("touchmove", function () { if (gap() > 48) { S.stick = false; jumpBtn(); } }, { passive: true });
+    $("#g-jump").addEventListener("click", function () { toBottom(true); });
     var main = $(".g-main"), dropEl = el("div", "g-drop", '<div><i class="bi bi-box-arrow-in-down"></i><b>Drop to attach</b><span>images · audio · text files</span></div>'), depth = 0;
     main.appendChild(dropEl);
     function hasFiles(e) { return e.dataTransfer && [].slice.call(e.dataTransfer.types).indexOf("Files") > -1; }
