@@ -20,6 +20,8 @@
   var LANGS = [["en", "English"], ["ja", "日本語"], ["es", "Español"], ["de", "Deutsch"], ["fr", "Français"]];
   var SAMPLING = ["most-predictable", "predictable", "slightly-predictable", "balanced", "slightly-creative", "creative", "most-creative"];
   var PERSONAS = [
+    { id: "will", name: "About Will", icon: "person-badge", system: window.Nano ? Nano.profileSystem() : "You are an assistant that answers questions about Will Mercer, a software engineer and photographer.",
+      ideas: ["Give me the 30-second version of Will", "What did Will do at Hire Dragons?", "What kind of photography does he shoot?"] },
     { id: "assistant", name: "Assistant", icon: "stars", system: "You are a concise, friendly assistant running on-device in the user's browser. Answer clearly and directly. Use Markdown, and fenced code blocks for code.",
       ideas: ["Explain how DNS works like I'm new to it", "Give me 5 names for a photography studio", "Summarize the pros and cons of SQLite vs Postgres"] },
     { id: "code", name: "Code helper", icon: "terminal", system: "You are a senior software engineer who specialises in Laravel, PHP, TypeScript, AWS and DevOps. Give correct, minimal, well-explained answers. Always put code in fenced blocks with a language tag, and mention trade-offs briefly.",
@@ -29,6 +31,7 @@
     { id: "qa", name: "QA analyst", icon: "bug", system: "You are a meticulous mobile QA analyst. Turn feature descriptions into clear test cases (preconditions, steps, expected result) and turn vague bug reports into precise ones. Use tables or numbered lists. Call out edge cases.",
       ideas: ["Write test cases for a login screen with biometric fallback", "Turn this into a bug report: app crashes sometimes when I rotate", "List edge cases for an image upload flow on mobile"] }
   ];
+  PERSONAS.push(PERSONAS.shift());   // "About Will" last, so Assistant stays the default
   var PRESETS = {
     schema: [
       ["Yes / no", { type: "boolean" }],
@@ -93,14 +96,15 @@
     return o;
   }
   function systemText(chat) {
-    var p = persona(chat.persona), base = chat.system || (p ? p.system : PERSONAS[0].system);
+    var p = persona(chat.persona), base = chat.system || (p ? p.system : persona("assistant").system);
     return chat.summary ? base + "\n\nSummary of the earlier part of this conversation (it already happened; treat it as memory):\n" + chat.summary : base;
   }
   function history(chat) {
     var out = [];
     chat.messages.forEach(function (m) {
       if (m.compacted || m.error || !m.text) return;
-      var extra = (m.images && m.images.length ? "\n[" + m.images.length + " image(s) were attached here; not restored]" : "") + (m.audio ? "\n[audio was attached here; not restored]" : "");
+      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("") +
+        (m.images && m.images.length ? "\n[" + m.images.length + " image(s) were attached here; not restored]" : "") + (m.audio ? "\n[audio was attached here; not restored]" : "");
       if (!out.length && m.role !== "user") return;
       out.push({ role: m.role, content: m.text + extra });
     });
@@ -200,8 +204,10 @@
   }
   function fillBody(body, m, final) {
     if (m.role === "user") {
-      body.innerHTML = (m.images || []).map(function (u) { return '<img class="g-pic" alt="Attached image" src="' + u + '">'; }).join("") +
-        (m.audio ? '<span class="g-audio-tag"><i class="bi bi-mic"></i> audio clip</span>' : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
+      var media = (m.images || []).map(function (u) { return '<button type="button" class="g-pic" data-zoom="' + u + '" aria-label="View attached image"><img alt="Attached image" src="' + u + '"></button>'; }).join("") +
+        (m.audio ? (m._audio ? '<audio class="g-aud" controls src="' + m._audio + '"></audio>' : '<span class="g-chip"><i class="bi bi-soundwave"></i> audio clip<small>not restored</small></span>') : "") +
+        (m.files || []).map(function (f) { return '<span class="g-chip"><i class="bi bi-file-earmark-text"></i> ' + esc(f.name) + "<small>" + (window.NanoMedia ? NanoMedia.bytes(f.size) : "") + "</small></span>"; }).join("");
+      body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
       return;
     }
     var html = m.json ? Md.code("json", m.json) : Md.render(m.text || "");
@@ -227,8 +233,11 @@
   /* ---------- meters ---------- */
   function drawMeters() {
     var chat = S.chat, u = chat.usage || { used: 0, win: 0, eff: 0 }, eff = u.eff || effWin(chat, u.win), pct = eff ? Math.min(100, (u.used / eff) * 100) : 0;
-    $("#g-meter-bar").style.width = pct + "%"; $("#g-meter-bar").parentNode.classList.toggle("hot", pct >= chat.settings.compactAt);
-    $("#g-meter-txt").textContent = eff ? fmt(u.used) + " / " + fmt(eff) + " tokens · " + pct.toFixed(0) + "%" + (u.win && eff < u.win ? " (budget of " + fmt(u.win) + ")" : "") : "—";
+    var hot = pct >= chat.settings.compactAt, sumTok = chat.summary ? Math.min(u.used, Math.round(chat.summary.length / 4)) : 0;
+    $("#g-seg-sum").style.width = eff ? Math.min(100, sumTok / eff * 100) + "%" : "0"; $("#g-seg-chat").style.width = eff ? Math.max(0, Math.min(100, (u.used - sumTok) / eff * 100)) + "%" : "0";
+    $("#g-stack").style.setProperty("--mark", chat.settings.compactAt + "%"); $("#g-stack").classList.toggle("hot", hot);
+    var ring = $("#g-ring-arc"); ring.style.strokeDasharray = (pct * 1.634).toFixed(1) + " 163.4"; ring.classList.toggle("hot", hot); $("#g-ring-pct").textContent = eff ? pct.toFixed(0) + "%" : "—";
+    $("#g-meter-txt").innerHTML = eff ? "<b>" + fmt(u.used) + "</b> / " + fmt(eff) + (u.win && eff < u.win ? "<em> · budget of " + fmt(u.win) + "</em>" : "") : "—";
     var chips = [];
     var p = persona(chat.persona); chips.push('<span class="tag"><i class="bi bi-' + (p ? p.icon : "pencil") + '"></i> ' + esc(chat.system && !p ? "custom" : (p ? p.name : "custom")) + "</span>");
     if (chat.langOut !== "en" || chat.langIn !== "en") chips.push('<span class="tag">' + esc(chat.langIn) + " → " + esc(chat.langOut) + "</span>");
@@ -254,7 +263,7 @@
   function thumb(blob) {
     return new Promise(function (res) {
       var img = new Image(), u = URL.createObjectURL(blob);
-      img.onload = function () { var s = 140 / Math.max(img.width, img.height, 140), c = el("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL("image/jpeg", 0.6)); };
+      img.onload = function () { var s = 360 / Math.max(img.width, img.height, 360), c = el("canvas"); c.width = Math.round(img.width * s); c.height = Math.round(img.height * s); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(u); res(c.toDataURL("image/jpeg", 0.7)); };
       img.onerror = function () { URL.revokeObjectURL(u); res(null); }; img.src = u;
     });
   }
@@ -269,21 +278,26 @@
     opts = opts || {};
     if (S.busy || !S.ready || !S.chat) return;
     var chat = S.chat; text = (text == null ? ui.input.value : text).trim(); var atts = opts.atts || S.atts.slice();
-    if (!text && !atts.length) return; if (!text) text = atts.some(function (a) { return a.kind === "audio"; }) ? "Transcribe and respond to this audio." : "Describe this image.";
+    if (!text && !atts.length) return;
+    if (!text) text = atts.some(function (a) { return a.kind === "audio"; }) ? "Transcribe and respond to this audio." : atts.some(function (a) { return a.kind === "image"; }) ? "Describe this image." : "Summarize the attached file.";
+    var fileAtts = atts.filter(function (a) { return a.kind === "file"; }), mediaAtts = atts.filter(function (a) { return a.kind !== "file"; });
+    var full = text + fileAtts.map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("");
     S.ctl = new AbortController(); setBusy(true);
     var session, cons = constraintOptions(chat), prefill = (chat.settings.prefill || "").trim(), st = chat.settings;
     try {
       session = await ensureSession(chat);
 
       // Compact first if this message would push the chat past its threshold.
-      var eff = effWin(chat, windowOf(session)), pre = await measure(session, text, cons || undefined);
+      var eff = effWin(chat, windowOf(session)), pre = await measure(session, full, cons || undefined);
       if (st.autoCompact && eff && pre != null && (usageOf(session) + pre) / eff * 100 >= st.compactAt && chat.messages.some(function (m) { return !m.compacted; })) {
         toast("Compacting the chat before sending…"); if (await compact(chat, true)) session = await ensureSession(chat);
       }
 
       var empty = $(".g-empty", ui.log); if (empty) empty.remove();
       var images = []; for (var i = 0; i < atts.length; i++) if (atts[i].kind === "image") images.push(await thumb(atts[i].blob));
-      var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", images: images.filter(Boolean), audio: atts.some(function (a) { return a.kind === "audio"; }) };
+      var firstAudio = atts.filter(function (a) { return a.kind === "audio"; })[0];
+      var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", images: images.filter(Boolean), audio: !!firstAudio, files: fileAtts.map(function (f) { return { name: f.name, size: f.size, text: f.text, truncated: f.truncated }; }) };
+      if (firstAudio) Object.defineProperty(um, "_audio", { value: firstAudio.url, enumerable: false });   // lives only for this page view
       if (!opts.retry) { chat.messages.push(um); } else um = opts.retry;
       ui.log.appendChild(msgNode(um, chat.messages.indexOf(um)));
       var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">nano</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
@@ -291,8 +305,8 @@
       if (chat.titleAuto && chat.messages.length === 1) setTitle(text.replace(/\s+/g, " ").slice(0, 42), true);
       save(chat);
 
-      var parts = [{ type: "text", value: text }].concat(atts.map(function (a) { return { type: a.kind, value: a.blob }; }));
-      var payload = (atts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : text;
+      var parts = [{ type: "text", value: full }].concat(mediaAtts.map(function (a) { return { type: a.kind, value: a.blob }; }));
+      var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full;
       var po = Object.assign({ signal: S.ctl.signal }, cons || {}), before = usageOf(session), acc = "", mode = null, prev = null, raf = 0, stopped = false, errMsg = null;
       function paint() { raf = 0; var stick = atBottom(); fillBody(abody, { role: "assistant", text: (prefill || "") + acc }, false); if (stick) toBottom(); }
       try {
@@ -398,29 +412,83 @@
     return out.join("\n");
   }
 
-  /* ---------- attachments ---------- */
+  /* ---------- attachments: images (crop), audio (trim, record), text files ---------- */
+  var MAX_ATT = 6, NM = window.NanoMedia;
+  function revoke(a) { try { URL.revokeObjectURL(a.url); } catch (e) {} }
+  async function imgInfo(a) { try { var b = await createImageBitmap(a.blob); a.w = b.width; a.h = b.height; b.close(); } catch (e) {} }
   function addAtt(files) {
-    [].slice.call(files).forEach(function (f) {
-      var kind = /^image\//.test(f.type) ? "image" : /^audio\//.test(f.type) ? "audio" : null;
-      if (!kind || (kind === "image" && !caps.img) || (kind === "audio" && !caps.audio) || S.atts.length >= 4) return;
-      S.atts.push({ kind: kind, blob: f, url: URL.createObjectURL(f) });
+    [].slice.call(files).forEach(async function (f) {
+      if (S.atts.length >= MAX_ATT) { toast("You can attach up to " + MAX_ATT + " items per message."); return; }
+      var isImg = /^image\//.test(f.type), isAud = /^audio\//.test(f.type);
+      if (isImg) {
+        if (!caps.img) { toast("This model can’t read images on your device."); return; }
+        var a = { kind: "image", blob: f, orig: f, url: URL.createObjectURL(f), name: f.name || "image", size: f.size }; S.atts.push(a); await imgInfo(a); drawAtts();
+      } else if (isAud) {
+        if (!caps.audio) { toast("This model can’t listen to audio on your device."); return; }
+        var b = { kind: "audio", blob: f, orig: f, url: URL.createObjectURL(f), name: f.name || "audio", size: f.size }; S.atts.push(b); drawAtts(); loadPeaks(b);
+      } else if (NM && NM.isTextFile(f)) {
+        try { var t = await NM.readText(f); S.atts.push({ kind: "file", name: t.name, size: t.size, text: t.text, truncated: t.truncated, chars: t.chars }); drawAtts(); if (t.truncated) toast(f.name + " is long — the first " + fmt(t.chars) + " characters will be sent."); }
+        catch (e) { toast("Couldn’t read " + f.name + "."); }
+      } else toast("Can’t attach " + (f.name || "that") + " — images, audio and text files are supported.");
     }); drawAtts();
   }
-  function drawAtts() {
-    ui.atts.innerHTML = ""; ui.atts.hidden = !S.atts.length;
-    S.atts.forEach(function (a, i) {
-      var c = el("div", "g-att " + a.kind, a.kind === "image" ? '<img alt="Attached image" src="' + a.url + '">' : '<audio controls src="' + a.url + '"></audio>');
-      var x = el("button", null, '<i class="bi bi-x"></i>'); x.type = "button"; x.setAttribute("aria-label", "Remove"); x.addEventListener("click", function () { URL.revokeObjectURL(a.url); S.atts.splice(i, 1); drawAtts(); }); c.appendChild(x); ui.atts.appendChild(c);
-    });
+  async function loadPeaks(a) { if (!NM) return; var r = await NM.audioPeaks(a.blob, 56); if (r) { a.peaks = r.peaks; a.duration = r.duration; drawAtts(); } }
+  function waveSvg(peaks) {
+    if (!peaks) return '<div class="g-wave-ph"></div>'; var w = peaks.length * 3, bars = ""; var mx = 0.001; for (var i = 0; i < peaks.length; i++) if (peaks[i] > mx) mx = peaks[i];
+    for (var j = 0; j < peaks.length; j++) { var h = Math.max(2, (peaks[j] / mx) * 26); bars += '<rect x="' + j * 3 + '" y="' + (14 - h / 2) + '" width="2" height="' + h + '" rx="1"/>'; }
+    return '<svg viewBox="0 0 ' + w + ' 28" preserveAspectRatio="none" aria-hidden="true">' + bars + "</svg>";
   }
+  function attCard(a, i) {
+    var c = el("div", "g-att " + a.kind), rm = '<button type="button" class="g-att-x" data-a="rm" aria-label="Remove ' + esc(a.name || "attachment") + '"><i class="bi bi-x"></i></button>';
+    if (a.kind === "image") {
+      c.innerHTML = '<button type="button" class="g-att-img" data-a="crop" aria-label="Crop image"><img alt="" src="' + a.url + '"><span class="g-att-over"><i class="bi bi-crop"></i> crop</span></button>' + rm +
+        '<div class="g-att-meta"><b>' + (a.edited ? "cropped" : "image") + "</b><span>" + (a.w ? a.w + "×" + a.h + " · " : "") + (NM ? NM.bytes(a.blob.size) : "") + "</span></div>" + (a.edited ? '<button type="button" class="g-att-undo" data-a="undo" title="Restore the original">undo</button>' : "");
+    } else if (a.kind === "audio") {
+      c.innerHTML = '<button type="button" class="g-att-play" data-a="play" aria-label="Play"><i class="bi bi-play-fill"></i></button><div class="g-att-wave">' + waveSvg(a.peaks) + '<audio src="' + a.url + '" preload="metadata"></audio></div>' + rm +
+        '<div class="g-att-meta"><b>' + (a.edited ? "trimmed clip" : "audio") + "</b><span>" + (a.duration ? NM.time(a.duration) + " · " : "") + (NM ? NM.bytes(a.blob.size) : "") + '</span></div><button type="button" class="g-att-trim" data-a="trim"><i class="bi bi-scissors"></i> trim</button>' + (a.edited ? '<button type="button" class="g-att-undo" data-a="undo" title="Restore the original">undo</button>' : "");
+    } else {
+      c.innerHTML = '<i class="bi bi-file-earmark-text g-att-ico"></i><div class="g-att-meta f"><b title="' + esc(a.name) + '">' + esc(a.name) + "</b><span>" + (NM ? NM.bytes(a.size) : "") + " · ≈" + fmt((a.chars || a.text.length) / 4) + " tokens" + (a.truncated ? " · truncated" : "") + "</span></div>" + rm;
+    }
+    c.addEventListener("click", async function (e) {
+      var act = e.target.closest("[data-a]"); if (!act) return; var k = act.dataset.a;
+      if (k === "rm") { revoke(a); S.atts.splice(S.atts.indexOf(a), 1); drawAtts(); }
+      else if (k === "crop" && NM) { var r = await NM.cropImage(a.blob); if (r) { revoke(a); a.blob = r; a.url = URL.createObjectURL(r); a.edited = true; await imgInfo(a); drawAtts(); } }
+      else if (k === "trim" && NM) { var t = await NM.clipAudio(a.blob); if (t) { revoke(a); a.blob = t; a.url = URL.createObjectURL(t); a.edited = true; a.peaks = null; drawAtts(); loadPeaks(a); } }
+      else if (k === "undo") { revoke(a); a.blob = a.orig; a.url = URL.createObjectURL(a.orig); a.edited = false; if (a.kind === "image") await imgInfo(a); else { a.peaks = null; loadPeaks(a); } drawAtts(); }
+      else if (k === "play") { var au = $("audio", c); if (au.paused) { $$(".g-att audio").forEach(function (x) { x.pause(); }); au.play(); } else au.pause(); }
+    });
+    var au = $("audio", c); if (au) { var pb = $(".g-att-play", c); au.addEventListener("play", function () { pb.innerHTML = '<i class="bi bi-pause-fill"></i>'; }); au.addEventListener("pause", function () { pb.innerHTML = '<i class="bi bi-play-fill"></i>'; }); au.addEventListener("ended", function () { pb.innerHTML = '<i class="bi bi-play-fill"></i>'; }); }
+    return c;
+  }
+  function drawAtts() {
+    ui.atts.innerHTML = ""; ui.atts.hidden = !S.atts.length && !S.rec;
+    S.atts.forEach(function (a, i) { ui.atts.appendChild(attCard(a, i)); });
+    if (S.rec && S.recCard) ui.atts.appendChild(S.recCard);
+    ui.attach.classList.toggle("has", S.atts.length > 0);
+  }
+  /** Records from the microphone, with a live level meter and timer. */
   async function toggleRec() {
     if (S.rec) { S.rec.stop(); return; }
     try {
-      var stream = await navigator.mediaDevices.getUserMedia({ audio: true }), mr = new MediaRecorder(stream), chunks_ = [];
+      var stream = await navigator.mediaDevices.getUserMedia({ audio: true }), mr = new MediaRecorder(stream), chunks_ = [], t0 = Date.now(), ac = null, an = null, raf = 0;
+      var card = el("div", "g-att rec", '<span class="g-rec-dot"></span><div class="g-rec-lv"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div><b class="g-rec-t">0:00</b><button type="button" class="g-att-trim" data-a="stop"><i class="bi bi-stop-fill"></i> stop</button>');
+      card.addEventListener("click", function (e) { if (e.target.closest("[data-a=stop]") && S.rec) S.rec.stop(); }); S.recCard = card;
+      try { ac = new (window.AudioContext || window.webkitAudioContext)(); an = ac.createAnalyser(); an.fftSize = 64; ac.createMediaStreamSource(stream).connect(an); } catch (e) {}
+      var bars = [].slice.call(card.querySelectorAll(".g-rec-lv i")), data = an ? new Uint8Array(an.frequencyBinCount) : null, tt = $(".g-rec-t", card);
+      (function tick() { var s = (Date.now() - t0) / 1000; tt.textContent = Math.floor(s / 60) + ":" + (Math.floor(s % 60) < 10 ? "0" : "") + Math.floor(s % 60); if (an) { an.getByteFrequencyData(data); bars.forEach(function (b, i) { b.style.height = Math.max(4, (data[i + 1] / 255) * 26) + "px"; }); } raf = requestAnimationFrame(tick); })();
       mr.ondataavailable = function (e) { chunks_.push(e.data); };
-      mr.onstop = function () { stream.getTracks().forEach(function (t) { t.stop(); }); clearTimeout(S.recT); S.rec = null; ui.mic.classList.remove("rec"); var b = new Blob(chunks_, { type: mr.mimeType || "audio/webm" }); S.atts.push({ kind: "audio", blob: b, url: URL.createObjectURL(b) }); drawAtts(); };
-      mr.start(); S.rec = mr; ui.mic.classList.add("rec"); S.recT = setTimeout(function () { if (S.rec) S.rec.stop(); }, 60000); toast("Recording… click the mic again to stop (60 s max).");
+      mr.onstop = function () {
+        cancelAnimationFrame(raf); stream.getTracks().forEach(function (t) { t.stop(); }); try { ac && ac.close(); } catch (e) {} clearTimeout(S.recT); S.rec = null; S.recCard = null; ui.mic.classList.remove("rec");
+        var b = new Blob(chunks_, { type: mr.mimeType || "audio/webm" }), a = { kind: "audio", blob: b, orig: b, url: URL.createObjectURL(b), name: "recording", size: b.size }; S.atts.push(a); drawAtts(); loadPeaks(a);
+      };
+      mr.start(); S.rec = mr; ui.mic.classList.add("rec"); S.recT = setTimeout(function () { if (S.rec) S.rec.stop(); }, 60000); drawAtts();
     } catch (e) { toast("Microphone unavailable: " + ((e && e.message) || e)); }
+  }
+  /** Click a thumbnail in the conversation to look at it full size. */
+  function zoom(src) {
+    var o = el("div", "g-zoom", '<img alt="Attached image" src="' + src + '"><button class="ibtn" type="button" aria-label="Close"><i class="bi bi-x-lg"></i></button>'); document.body.appendChild(o);
+    function close() { o.remove(); document.removeEventListener("keydown", k, true); } function k(e) { if (e.key === "Escape") { e.stopPropagation(); close(); } }
+    o.addEventListener("click", close); document.addEventListener("keydown", k, true);
   }
 
   /* ---------- settings panel ---------- */
@@ -453,7 +521,16 @@
     var mode = S.chat.settings.constraint.mode, sel = $("#s-c-preset"); sel.innerHTML = '<option value="">presets…</option>';
     (PRESETS[mode] || []).forEach(function (p, i) { sel.appendChild(new Option(p[0], i)); });
   }
+  function setTab(t) {
+    var tabs = $$(".g-tabs button"); if (!tabs.some(function (b) { return b.dataset.tab === t; })) t = "context";
+    tabs.forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
+    $$(".g-pane").forEach(function (p) { p.hidden = p.dataset.pane !== t; }); Store.setPref("tab", t);
+  }
   function initPanel() {
+    $$(".g-tabs button").forEach(function (b, i, all) {
+      b.addEventListener("click", function () { setTab(b.dataset.tab); });
+      b.addEventListener("keydown", function (e) { var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return; var n = all[(i + d + all.length) % all.length]; n.focus(); setTab(n.dataset.tab); });
+    }); setTab(Store.prefs().tab || "context"); $("#g-panel-x").addEventListener("click", closePanels);
     var pb = $("#s-personas");
     PERSONAS.forEach(function (p) {
       var b = el("button", "g-persona", '<i class="bi bi-' + p.icon + '"></i>' + esc(p.name)); b.type = "button"; b.dataset.id = p.id;
@@ -508,8 +585,15 @@
     ui.attach.addEventListener("click", function () { ui.file.click(); }); ui.file.addEventListener("change", function () { addAtt(ui.file.files); ui.file.value = ""; });
     ui.mic.addEventListener("click", toggleRec);
     ui.input.addEventListener("paste", function (e) { var f = [].slice.call(e.clipboardData.files || []); if (f.length) { e.preventDefault(); addAtt(f); } });
-    ["dragover", "drop"].forEach(function (t) { $(".g-main").addEventListener(t, function (e) { if (!e.dataTransfer || [].slice.call(e.dataTransfer.types).indexOf("Files") < 0) return; e.preventDefault(); if (t === "drop") addAtt(e.dataTransfer.files); }); });
+    var main = $(".g-main"), dropEl = el("div", "g-drop", '<div><i class="bi bi-box-arrow-in-down"></i><b>Drop to attach</b><span>images · audio · text files</span></div>'), depth = 0;
+    main.appendChild(dropEl);
+    function hasFiles(e) { return e.dataTransfer && [].slice.call(e.dataTransfer.types).indexOf("Files") > -1; }
+    main.addEventListener("dragenter", function (e) { if (hasFiles(e)) { depth++; dropEl.classList.add("on"); } });
+    main.addEventListener("dragleave", function (e) { if (hasFiles(e) && --depth <= 0) { depth = 0; dropEl.classList.remove("on"); } });
+    main.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
+    main.addEventListener("drop", function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dropEl.classList.remove("on"); if (S.ready) addAtt(e.dataTransfer.files); });
     ui.log.addEventListener("click", function (e) {
+      var z = e.target.closest("[data-zoom]"); if (z) { zoom(z.dataset.zoom); return; }
       var b = e.target.closest(".g-copy");
       if (b) { copy($("code", b.closest(".g-code")).textContent, function () { b.textContent = "copied"; setTimeout(function () { b.textContent = "copy"; }, 1500); }); return; }
       var cm = e.target.closest(".g-copy-msg"); if (cm) { var i = +cm.closest(".g-msg").dataset.i, m = S.chat.messages[i]; copy(m ? (m.json || m.text) : cm.closest(".g-body").innerText, function () { cm.innerHTML = '<i class="bi bi-check2"></i> copied'; }); return; }
@@ -553,10 +637,14 @@
   function bannerWire() { $$("[data-copy]", ui.banner).forEach(function (b) { b.addEventListener("click", function () { copy(b.dataset.copy, function () { toast("Copied — paste it into a new tab."); }); }); }); }
 
   async function startModel() {
-    banner("", '<div class="g-spin"></div><div style="flex:1"><b>Loading the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
+    banner("", '<div class="g-spin"></div><div style="flex:1"><b id="g-load-t">Preparing the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
     S.createCtl = new AbortController(); $("#g-dl-cancel").addEventListener("click", function () { S.createCtl.abort(); });
     try {
-      await ensureSession(S.chat, function (loaded) { var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"); if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = (p * 100).toFixed(0) + "%"; });
+      await ensureSession(S.chat, function (loaded) {
+        var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"), ti = $("#g-load-t");
+        if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
+        if (ti && p >= 1) ti.textContent = "Starting the model…";   // after the download Chrome still loads it into memory
+      });
       S.ready = true; S.createCtl = null; banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
     } catch (e) {
       S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
@@ -582,7 +670,7 @@
     diag("avail", "Text model", caps.avail, caps.avail === "available" ? "ok" : caps.avail === "unavailable" ? "bad" : "warn");
     diag("img", "Image input", caps.img ? "supported" : "no", caps.img ? "ok" : "warn"); diag("audio", "Audio input", caps.audio ? "supported" : "no", caps.audio ? "ok" : "warn");
     diag("params", "topK / temperature", caps.params ? "params() ok" : "not exposed", caps.params ? "ok" : "warn");
-    ui.attach.hidden = !caps.img && !caps.audio; ui.mic.hidden = !caps.audio; ui.file.accept = (caps.img ? "image/*," : "") + (caps.audio ? "audio/*" : "");
+    ui.attach.hidden = false; ui.mic.hidden = !caps.audio; ui.file.accept = (caps.img ? "image/*," : "") + (caps.audio ? "audio/*," : "") + ".txt,.md,.json,.csv,.log,.js,.ts,.tsx,.jsx,.php,.py,.html,.css,.xml,.yml,.yaml,.sql,.sh,text/*";
 
     if (caps.avail === "available") { setBadge("model installed", "ok"); await startModel(); if (!again) boot2(); else syncPanel(); }
     else if (caps.avail === "downloadable" || caps.avail === "downloading") {

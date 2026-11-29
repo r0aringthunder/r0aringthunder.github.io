@@ -7,7 +7,7 @@
 
   var PAGES = [
     ["Home", "/", "house"], ["Resume", "/resume", "file-earmark-text"], ["Projects", "/projects", "terminal"],
-    ["Photography", "/photography", "camera"], ["Team", "/team", "people"], ["Contact", "/contact", "calendar-event"], ["Gemini Nano demo", "/gemini", "stars"]
+    ["Photography", "/photography", "camera"], ["Team", "/team", "people"], ["Contact", "/contact", "calendar-event"], ["AI workbench (Gemini Nano)", "/gemini", "stars"], ["Ask AI about Will", "/gemini?persona=will", "person-badge"]
   ];
   var LINKS = [
     ["southshore.photo", "https://southshore.photo", "camera"], ["QualGent.ai", "https://qualgent.ai", "phone"],
@@ -70,6 +70,8 @@
       meta.innerHTML = "<h4>" + btn.dataset.title + "</h4>" +
         [["frame", btn.dataset.n], ["file", file], ["format", file.split(".").pop().toUpperCase()], ["size", w + " × " + h], ["ratio", (w / g) + ":" + (h / g)], ["megapixels", (w * h / 1e6).toFixed(2) + " MP"]]
           .map(function (r) { return "<div><span>" + r[0] + "</span><span>" + r[1] + "</span></div>"; }).join("") + (btn.dataset.note ? '<p style="margin-top:12px">' + btn.dataset.note + "</p>" : "");
+      // Lets js/nano.js add "describe with AI" (and anything else that wants to) without this file knowing about it.
+      document.dispatchEvent(new CustomEvent("wdm:lightbox", { detail: { btn: btn, img: img, meta: meta } }));
     }
     meta.innerHTML = ""; if (img.complete && img.naturalWidth) fill(); else img.onload = fill;
     lb.classList.add("open");

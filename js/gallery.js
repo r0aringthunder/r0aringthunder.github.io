@@ -12,7 +12,7 @@
     function frame(p, n) {
       var b = document.createElement("button"), i = document.createElement("img"), s = document.createElement("span"), num = String(n).padStart(2, "0");
       b.type = "button"; b.className = "fr"; b.dataset.src = p.url; b.dataset.title = p.caption || p.alt || "Photo " + num; b.dataset.n = num;
-      b.dataset.file = "photo-" + p.id + ".jpg"; if (p.category) b.dataset.note = p.category; b.setAttribute("aria-label", "Open " + b.dataset.title);
+      b.dataset.file = "photo-" + p.id + ".jpg"; if (p.alt) b.dataset.alt = p.alt; if (p.category) b.dataset.note = p.category; b.setAttribute("aria-label", "Open " + b.dataset.title);
       i.src = p.thumb_url || p.url; i.alt = p.alt || b.dataset.title; i.loading = "lazy"; if (p.width && p.height) { i.width = p.width; i.height = p.height; }
       s.className = "n"; s.textContent = num + "A"; b.appendChild(i); b.appendChild(s); return b;
     }
