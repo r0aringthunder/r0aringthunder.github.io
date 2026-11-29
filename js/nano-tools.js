@@ -119,7 +119,9 @@
       run: async function (a, ctx) {
         var meta = document.querySelector('meta[name="photo-api"]'); if (!meta) throw new Error("This page has no portfolio feed.");
         var n = Math.max(1, Math.min(8, +a.limit || 4)), j = await netFetch("southshore.photo", "portfolio feed (" + n + " photos)", meta.content + "?per_page=" + n, ctx.signal);
-        return (j.data || []).map(function (p) { return { title: p.caption, description: p.alt, category: p.category, url: p.url }; });
+        var items = j.data || [], out = items.map(function (p) { return { title: p.caption, description: p.alt, category: p.category, url: p.url }; });
+        Object.defineProperty(out, "_photos", { value: items.map(function (p) { return { thumb: p.thumb_url || p.url, url: p.url, alt: p.alt || p.caption || "photo", w: p.width, h: p.height }; }), enumerable: false });   // for the card only: the model never sees these
+        return out;
       } },
     { name: "wikipedia", group: "web", net: "en.wikipedia.org", icon: "globe2", description: "Look a topic up on Wikipedia and get the opening summary.",
       args: { query: arg("string", "the topic, e.g. Gemini Nano or Hammond, Louisiana") },
@@ -127,28 +129,45 @@
         var s = await netFetch("en.wikipedia.org", "search: " + a.query, "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc(a.query) + "&srlimit=1&format=json&origin=*", ctx.signal);
         var hit = s.query && s.query.search && s.query.search[0]; if (!hit) return "Wikipedia has nothing for “" + a.query + "”.";
         var p = await netFetch("en.wikipedia.org", "summary: " + hit.title, "https://en.wikipedia.org/api/rest_v1/page/summary/" + enc(hit.title.replace(/ /g, "_")), ctx.signal);
-        return { title: p.title, summary: String(p.extract || "").slice(0, 900), url: p.content_urls && p.content_urls.desktop && p.content_urls.desktop.page };
+        var wiki = { title: p.title, summary: String(p.extract || "").slice(0, 900), url: p.content_urls && p.content_urls.desktop && p.content_urls.desktop.page };
+        Object.defineProperty(wiki, "_card", { value: { thumb: p.thumbnail && p.thumbnail.source, tagline: p.description || "" }, enumerable: false });
+        return wiki;
       } },
     { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", description: "Current weather and a 3-day outlook for a place.",
       args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas") },
       run: async function (a, ctx) {
         var g = await netFetch("open-meteo.com", "place: " + a.location, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(String(a.location).split(",")[0]) + "&count=1&language=en&format=json", ctx.signal);
         var pl = g.results && g.results[0]; if (!pl) return "Couldn't find a place called “" + a.location + "”.";
-        var w = await netFetch("open-meteo.com", "forecast for " + pl.name, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.latitude + "&longitude=" + pl.longitude + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
+        var w = await netFetch("open-meteo.com", "forecast for " + pl.name, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.latitude + "&longitude=" + pl.longitude + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
         var c = w.current || {}, d = w.daily || {};
-        return { place: [pl.name, pl.admin1, pl.country].filter(Boolean).join(", "), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
+        var wx = { place: [pl.name, pl.admin1, pl.country].filter(Boolean).join(", "), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
           next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) };
+        Object.defineProperty(wx, "_sky", { value: { code: c.weather_code, day: c.is_day !== 0 }, enumerable: false });
+        return wx;
       } }
   ];
   // A few words for the card's status line.
   var BRIEF = {
-    calculator: function (r) { return String(r.result); }, datetime: function (r) { return r.local; }, convert_units: function (r) { return r.result + " " + r.to; },
+    calculator: function (r) { return String(r.result); }, datetime: function (r) { return String(r.local).split(" at ")[1] || r.local; }, convert_units: function (r) { return r.result + " " + r.to; },
     about_will: function () { return "profile facts"; }, visitor_info: function (r) { return "visit #" + r.visits; },
     search_chats: function (r) { return Array.isArray(r) ? r.length + (r.length === 1 ? " match" : " matches") : "no matches"; }, chat_stats: function (r) { return r.tokens_used + " / " + r.token_budget + " tokens"; },
     portfolio_photos: function (r) { return r.length + " photos"; }, wikipedia: function (r) { return typeof r === "string" ? "not found" : r.title; },
     weather: function (r) { return typeof r === "string" ? "not found" : Math.round(r.now.temperature_f) + "°F, " + r.now.conditions; }
   };
   T.tools.forEach(function (t) { t.brief = BRIEF[t.name]; });
+  // What the card draws: small, JSON-safe, and kept with the message. It may hold things the model never sees (thumbnails, the weather code…).
+  var VIEW = {
+    calculator: function (r) { return { expression: r.expression, result: r.result }; }, about_will: function () { return { profile: true }; },
+    datetime: function (r) { return { tz: r.timezone, iso: r.iso, local: r.local }; },
+    convert_units: function (r) { return { value: r.value, from: r.from, to: r.to, result: r.result }; },
+    visitor_info: function (r) { var p = {}; try { p = JSON.parse(localStorage.getItem("wdm:visitor:v1") || "{}").pages || {}; } catch (e) {} return { visits: r.visits, views: r.pageViews, favorite: r.favoritePage && r.favoritePage.label, first: r.firstVisit, pages: p }; },
+    search_chats: function (r, a) { return { query: a.query, hits: Array.isArray(r) ? r : [] }; },
+    chat_stats: function (r) { return r; },
+    portfolio_photos: function (r) { return { photos: (r._photos || []).slice(0, 8) }; },
+    wikipedia: function (r) { return typeof r === "string" ? null : { title: r.title, extract: String(r.summary || "").slice(0, 320), url: r.url, thumb: r._card && r._card.thumb, tagline: r._card && r._card.tagline }; },
+    weather: function (r) { return typeof r === "string" ? null : { place: r.place, now: r.now, days: r.next_days, code: r._sky && r._sky.code, day: r._sky ? r._sky.day : true }; }
+  };
+  T.tools.forEach(function (t) { t.view = VIEW[t.name]; });
   T.byName = function (n) { return T.tools.filter(function (t) { return t.name === n; })[0] || null; };
   T.GROUPS = { local: "On this device", site: "This site", app: "This app", web: "Internet" };
   T.defaults = ["calculator", "datetime", "convert_units", "about_will", "visitor_info", "search_chats", "chat_stats"];   // internet tools are never on by default
@@ -173,8 +192,14 @@
   }
   T.format = function (calls) {
     var done = calls.filter(function (c) { return c.st === "ok" || c.st === "err"; }); if (!done.length) return "";
-    return "\n\n[Tool results — gathered for this message. Use them to answer; don't repeat the raw data, and say where internet data came from.]\n" +
-      done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n");
+    // The tail instruction matters: without it a small model tends to continue by repeating the block it was just given.
+    return "\n\n<tool_results>\n" + done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n") +
+      "\n</tool_results>\nAnswer the user's message above in plain, natural language using these results (say where internet data came from). Never quote, repeat or mention the <tool_results> block itself.";
+  };
+  /** Safety net: drops anything from where the model started echoing the tool block back. */
+  T.stripEcho = function (text) {
+    var i = String(text).search(/\n*(<\/?tool_results|\[Tool results|Tool results\s*[—-])/i);
+    return i < 0 ? text : text.slice(0, i).replace(/\s+$/, "");
   };
 
   /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
@@ -204,6 +229,7 @@
         try {
           var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, 12000); })]);
           call.result = res; try { call.brief = tool.brief ? tool.brief(res, args) : ""; } catch (e) { call.brief = ""; }
+          try { call.view = tool.view ? tool.view(res, args) : null; } catch (e) { call.view = null; }
           call.text = typeof res === "string" ? res : JSON.stringify(res); if (call.text.length > 1400) call.text = call.text.slice(0, 1400) + "…"; call.st = "ok";
         } catch (e) { if (e && e.name === "AbortError" && o.signal && o.signal.aborted) throw e; call.st = "err"; call.error = (e && e.message) || "failed"; }
         call.ms = Math.round(performance.now() - t0); o.onUpdate && o.onUpdate(calls);

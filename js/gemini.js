@@ -252,17 +252,21 @@
   }
   function prettyResult(c) { var t = c.result !== undefined ? c.result : c.text; if (typeof t === "string") { try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return t; } } return JSON.stringify(t, null, 2); }
   function sigOfCalls(calls) { return (calls || []).map(function (c) { return c.name + ":" + c.st; }).join(","); }
-  function callsHtml(calls) {
-    return '<div class="g-calls" data-sig="' + esc(sigOfCalls(calls)) + '">' + calls.map(function (c) {
+  /** The cards above an answer: a header line, the tool's own widget (js/nano-tool-ui.js), and the raw data one click away.
+      `live` is true only while a call is happening: it is what lets the widgets animate in. */
+  function callsHtml(calls, live) {
+    return '<div class="g-calls' + (live ? "" : " still") + '" data-sig="' + esc(sigOfCalls(calls)) + '">' + calls.map(function (c) {
       var line = Object.keys(c.args || {}).map(function (k) { return k + ": " + c.args[k]; }).join(", ");
-      var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> ' + esc(c.error || "failed") + "</span>";
+      var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> failed</span>';
       var net = c.host ? '<span class="g-call-net" title="This tool sent a request to ' + esc(c.host) + '"><i class="bi bi-globe2"></i> ' + esc(c.host) + "</span>" : "";
-      return '<details class="g-call" data-st="' + c.st + '"' + (c.st === "run" ? " open" : "") + '><summary><i class="bi bi-' + esc(c.icon || "tools") + '"></i><b>' + esc(c.name) + "</b><code>" + esc(line) + "</code>" + net + status + "</summary>" +
-        '<div class="g-call-body"><div><small>arguments</small><pre>' + esc(JSON.stringify(c.args || {}, null, 2)) + "</pre></div><div><small>" + (c.st === "err" ? "error" : "result") + "</small><pre>" + esc(c.st === "err" ? (c.error || "") : c.st === "run" ? "…" : prettyResult(c)) + "</pre></div></div></details>";
+      var widget = window.NanoToolUI ? NanoToolUI.widget(c) : "";
+      return '<div class="g-call" data-st="' + c.st + '" data-tool="' + esc(c.name) + '"><div class="g-call-h"><i class="bi bi-' + esc(c.icon || "tools") + '"></i><b>' + esc(c.name) + "</b><code>" + esc(line) + "</code>" + net + status + "</div>" +
+        (widget ? '<div class="g-widget">' + widget + "</div>" : "") +
+        (c.st === "run" ? "" : '<details class="g-raw"><summary>raw data</summary><div class="g-call-body"><div><small>arguments</small><pre>' + esc(JSON.stringify(c.args || {}, null, 2)) + "</pre></div><div><small>" + (c.st === "err" ? "error" : "result") + "</small><pre>" + esc(c.st === "err" ? (c.error || "") : prettyResult(c)) + "</pre></div></div></details>") + "</div>";
     }).join("") + "</div>";
   }
   /** What is saved with a message: enough to show the card and to replay the result, not the whole payload. */
-  function persistCalls(calls) { return (calls || []).filter(function (c) { return c.st !== "run"; }).map(function (c) { return { name: c.name, group: c.group, icon: c.icon, host: c.host, args: c.args, st: c.st, text: c.text, brief: c.brief, error: c.error, ms: c.ms }; }); }
+  function persistCalls(calls) { return (calls || []).filter(function (c) { return c.st !== "run"; }).map(function (c) { return { name: c.name, group: c.group, icon: c.icon, host: c.host, args: c.args, st: c.st, text: c.text, brief: c.brief, view: c.view && JSON.stringify(c.view).length < 6000 ? c.view : null, error: c.error, ms: c.ms }; }); }
   function toolsOn(chat) { var t = chat.settings.tools; return !!(window.NanoTools && t && t.on && NanoTools.available(t.enabled).length); }
   function recentContext(chat) {
     return chat.messages.filter(function (m) { return !m.compacted && !m.error && m.text && m.kind !== "context"; }).slice(-4).map(function (m) { return (m.role === "user" ? "User: " : "Assistant: ") + m.text.slice(0, 400); }).join("\n");
@@ -292,13 +296,13 @@
       body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
       hydrate(body); return;
     }
-    var calls = m.tools && m.tools.length ? callsHtml(m.tools) : "", ans = m.json ? Md.code("json", m.json) : Md.render(m.text || ""), html = calls + ans;
+    var calls = m.tools && m.tools.length ? callsHtml(m.tools, !final) : "", ans = m.json ? Md.code("json", m.json) : Md.render(m.text || ""), html = calls + ans;
     if (!final) {
       // While text streams in, only the answer is rewritten. The tool cards stay as they are (rebuilding them every few
       // milliseconds made them flash and lose their open/closed state) and are replaced only when a call changes.
       var ex = $(".g-calls", body), a = $(".g-ans", body);
       if (a && ((!calls && !ex) || (ex && ex.dataset.sig === sigOfCalls(m.tools)))) { a.innerHTML = ans + '<span class="g-caret"></span>'; return; }
-      body.innerHTML = calls + '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'; return;
+      body.innerHTML = calls + '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'; if (calls && window.NanoToolUI) NanoToolUI.animate(body); return;
     }
     if (final) {
       var meta = [];
@@ -419,10 +423,12 @@
       var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full + toolNote;
       var po = Object.assign({ signal: S.ctl.signal }, cons || {}), before = usageOf(session), acc = "", mode = null, prev = null, raf = 0, stopped = false, errMsg = null;
       var lastPaint = 0;
+      // A small model sometimes starts repeating the tool block it was handed; whatever follows that point is dropped.
+      function clean(t) { return calls.length && window.NanoTools ? NanoTools.stripEcho(t) : t; }
       function paint() {
         raf = 0; var now = performance.now(); if (now - lastPaint < 60) { raf = requestAnimationFrame(paint); return; }   // ~16 repaints a second is plenty, and keeps selection and scrolling calm
-        lastPaint = now; var sc = snapScroll(abody), op = $$("details.g-call", abody).map(function (d) { return d.open; });   // re-rendering rebuilds code blocks and tool cards: keep their scroll and open state
-        fillBody(abody, { role: "assistant", text: (prefill || "") + acc, tools: calls }, false); applyScroll(abody, sc); $$("details.g-call", abody).forEach(function (d, i) { if (op[i] !== undefined) d.open = op[i]; });
+        lastPaint = now; var sc = snapScroll(abody), op = $$("details.g-raw", abody).map(function (d) { return d.open; });   // re-rendering rebuilds code blocks and tool cards: keep their scroll and open state
+        fillBody(abody, { role: "assistant", text: (prefill || "") + clean(acc), tools: calls }, false); applyScroll(abody, sc); $$("details.g-raw", abody).forEach(function (d, i) { if (op[i] !== undefined) d.open = op[i]; });
         if (pref("autoscroll", true)) toBottom(); else jumpBtn();
       }
       try {
@@ -450,7 +456,7 @@
         } else errMsg = e && e.name === "NotSupportedError" ? "This model doesn’t support that input or language: " + (e.message || "") : (e && e.message) || "Something went wrong.";
       }
       if (raf) cancelAnimationFrame(raf);
-      var full = (prefill || "") + acc, am = { id: Store.uid(), role: "assistant", text: full, t: Date.now(), stopped: stopped, tokens: Math.max(0, usageOf(session) - before), error: !!errMsg };
+      var full = (prefill || "") + clean(acc), am = { id: Store.uid(), role: "assistant", text: full, t: Date.now(), stopped: stopped, tokens: Math.max(0, usageOf(session) - before), error: !!errMsg };
       if (errMsg) am.text = "⚠️ " + errMsg;
       if (cons && !errMsg) { am.constraint = cons.responseConstraint instanceof RegExp ? "regex" : "schema"; try { am.json = JSON.stringify(JSON.parse(acc), null, 2); } catch (e) {} }
       if (stopped && !full) am.text = "";
@@ -784,6 +790,8 @@
     main.addEventListener("dragleave", function (e) { if (hasFiles(e) && --depth <= 0) { depth = 0; dropEl.classList.remove("on"); } });
     main.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
     main.addEventListener("drop", function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dropEl.classList.remove("on"); if (S.ready) addAtt(e.dataTransfer.files); });
+    // A thumbnail link from the portfolio feed expires after a few hours: fall back to the photo's permanent address.
+    ui.log.addEventListener("error", function (e) { var i = e.target; if (i && i.tagName === "IMG" && i.dataset.fb && i.src !== i.dataset.fb) i.src = i.dataset.fb; }, true);
     ui.log.addEventListener("click", function (e) {
       var z = e.target.closest("[data-zoom]"); if (z) { zoom(z.dataset.zoom); return; }
       var zm = e.target.closest(".g-pic[data-mid]"); if (zm) { mediaUrl(S.chat.id, zm.dataset.mid).then(function (u) { if (u) zoom(u); }); return; }
