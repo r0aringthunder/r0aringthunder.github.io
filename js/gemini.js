@@ -264,7 +264,7 @@
   function callsHtml(calls, live) {
     return '<div class="g-calls' + (live ? "" : " still") + '" data-sig="' + esc(sigOfCalls(calls)) + '">' + calls.map(function (c) {
       var line = Object.keys(c.args || {}).map(function (k) { return k + ": " + c.args[k]; }).join(", ");
-      var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> failed</span>';
+      var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ask" ? '<span class="g-call-st ask"><i class="bi bi-geo-alt"></i> needs a place</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> failed</span>';
       var net = c.host ? '<span class="g-call-net" title="This tool sent a request to ' + esc(c.host) + '"><i class="bi bi-globe2"></i> ' + esc(c.host) + "</span>" : "";
       var widget = window.NanoToolUI ? NanoToolUI.widget(c) : "";
       return '<div class="g-call" data-st="' + c.st + '" data-tool="' + esc(c.name) + '"><div class="g-call-h"><i class="bi bi-' + esc(c.icon || "tools") + '"></i><b>' + esc(c.name) + "</b><code>" + esc(line) + "</code>" + net + status + "</div>" +
@@ -273,7 +273,7 @@
     }).join("") + "</div>";
   }
   /** What is saved with a message: enough to show the card and to replay the result, not the whole payload. */
-  function persistCalls(calls) { return (calls || []).filter(function (c) { return c.st !== "run"; }).map(function (c) { return { name: c.name, group: c.group, icon: c.icon, host: c.host, args: c.args, st: c.st, text: c.text, brief: c.brief, view: c.view && JSON.stringify(c.view).length < 6000 ? c.view : null, error: c.error, ms: c.ms }; }); }
+  function persistCalls(calls) { return (calls || []).filter(function (c) { return c.st !== "run"; }).map(function (c) { return { name: c.name, group: c.group, icon: c.icon, host: c.host, args: c.args, st: c.st, text: c.text, brief: c.brief, view: c.view && JSON.stringify(c.view).length < 6000 ? c.view : null, ask: c.ask, answered: c.answered, error: c.error, ms: c.ms }; }); }
   function toolsOn(chat) { var t = chat.settings.tools; return !!(window.NanoTools && t && t.on && NanoTools.available(t.enabled).length); }
   function recentContext(chat) {
     return chat.messages.filter(function (m) { return !m.compacted && !m.error && m.text && m.kind !== "context"; }).slice(-4).map(function (m) { return (m.role === "user" ? "User: " : "Assistant: ") + m.text.slice(0, 400); }).join("\n");
@@ -716,7 +716,7 @@
     $("#s-tools-steps").addEventListener("change", function () { var v = +this.value; setSet(function (st) { st.tools.steps = v; }); });
     $("#s-net").addEventListener("change", function () {
       var v = this.checked;
-      if (v && !confirm("Turn on internet tools?\n\nWhen the model uses one, only that tool’s own query (a place name, a search term) is sent to the site named on the tool — Wikipedia, Open-Meteo or southshore.photo. Your messages and chats never leave this device.\n\nEvery request is listed under Internet.")) { this.checked = false; return; }
+      if (v && !confirm("Turn on internet tools?\n\nWhen the model uses one, only that tool’s own query (a place name, a search term) is sent to the site named on the tool — Wikipedia, Open-Meteo or southshore.photo. Your messages and chats never leave this device.\n\nFor “weather here”, your browser asks you for permission to share your location first (you can say no); the coordinates are rounded to about 1 km and sent only to Open-Meteo.\n\nEvery request is listed under Internet.")) { this.checked = false; return; }
       Store.setPref("net", v); renderAgent(); drawMeters(); if (S.chat && !S.chat.messages.length) renderChat(); toast(v ? "Internet tools allowed." : "Internet tools off.");
     });
     $("#g-netclear").addEventListener("click", function () { NanoTools.netlog.length = 0; renderNetLog(); });
@@ -806,6 +806,24 @@
     main.addEventListener("dragleave", function (e) { if (hasFiles(e) && --depth <= 0) { depth = 0; dropEl.classList.remove("on"); } });
     main.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
     main.addEventListener("drop", function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dropEl.classList.remove("on"); if (S.ready) addAtt(e.dataTransfer.files); });
+    // A tool that needs the visitor to answer (the weather tool asking where): a typed place, or the browser's location.
+    function answerAsk(form) {
+      var card = form.closest(".g-call"), msg = form.closest(".g-msg"), m = msg && S.chat.messages[+msg.dataset.i], j = msg ? $$(".g-call", msg).indexOf(card) : -1;
+      if (m && m.tools && m.tools[j]) { m.tools[j].answered = true; save(); }
+      form.closest(".tw-ask").classList.add("done"); form.outerHTML = '<div class="tw-askdone"><i class="bi bi-check2"></i> You answered below.</div>';
+    }
+    ui.log.addEventListener("submit", function (e) {
+      var f = e.target.closest && e.target.closest(".tw-askform"); if (!f) return; e.preventDefault();
+      var place = f.elements.place.value.trim(); if (!place) return; if (S.busy) { toast("Wait for the current reply to finish."); return; }
+      answerAsk(f); send("What’s the weather in " + place + "?");
+    });
+    ui.log.addEventListener("click", async function (e) {
+      var b = e.target.closest && e.target.closest(".tw-geo"); if (!b) return; var f = b.closest(".tw-askform"), note = f.parentNode.querySelector(".tw-askmsg");
+      if (S.busy) { toast("Wait for the current reply to finish."); return; }
+      b.disabled = true; note.textContent = "Waiting for your browser…";
+      try { await NanoTools.locate(); answerAsk(f); send("What’s the weather at my current location?"); }
+      catch (err) { b.disabled = false; note.textContent = err.message + (err.reason === "denied" ? " Allow location for this site in the address bar, or type a place instead." : " Type a place instead."); }
+    });
     // A thumbnail link from the portfolio feed expires after a few hours: fall back to the photo's permanent address.
     ui.log.addEventListener("error", function (e) { var i = e.target; if (i && i.tagName === "IMG" && i.dataset.fb && i.src !== i.dataset.fb) i.src = i.dataset.fb; }, true);
     ui.log.addEventListener("click", function (e) {

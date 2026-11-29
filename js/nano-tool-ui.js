@@ -130,7 +130,15 @@
     chat_stats: '<div class="tw tw-stats run"><div class="tw-gauge"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/></svg><b class="blink">…</b></div><div class="tw-tiles"><div><div class="tw-skel"></div></div><div><div class="tw-skel"></div></div></div></div>'
   };
 
+  /* ---------- a question the tool can't answer by itself ---------- */
+  function ask(c) {
+    var why = (c.ask && c.ask.message) || "A place is needed.";
+    return '<div class="tw tw-ask' + (c.answered ? " done" : "") + '"><div class="tw-askhead"><i class="bi bi-geo-alt-fill"></i><div><b>Where should I check?</b><small>' + esc(why) + " Type a place, or share your location.</small></div></div>" +
+      (c.answered ? '<div class="tw-askdone"><i class="bi bi-check2"></i> You answered below.</div>' :
+        '<form class="tw-askform"><input type="text" name="place" placeholder="City, e.g. Hammond, Louisiana" autocomplete="off" aria-label="Place"><button type="submit" class="tw-btn p">Check</button><button type="button" class="tw-btn tw-geo"><i class="bi bi-crosshair"></i> Use my location</button></form><div class="tw-askmsg" aria-live="polite"></div>') + "</div>";
+  }
   UI.widget = function (c) {
+    if (c.st === "ask") return ask(c);
     if (c.st === "err") return '<div class="tw tw-err"><i class="bi bi-exclamation-triangle"></i><span>' + esc(c.error || "Something went wrong.") + "</span></div>";
     if (c.st === "run") return RUN[c.name] || '<div class="tw tw-empty"><span class="g-mini-spin"></span> working…</div>';
     var f = W[c.name]; if (!f || !c.view) return c.brief ? '<div class="tw tw-empty"><i class="bi bi-check2"></i> ' + esc(c.brief) + "</div>" : "";

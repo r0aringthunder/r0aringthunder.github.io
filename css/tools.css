@@ -133,3 +133,11 @@
 .g-calls.still .tw, .g-calls.still .tw :not(.tw-sky):not(.tw-sky *), .g-calls.still .tw::before, .g-calls.still .tw *::before, .g-calls.still .tw *::after { animation: none !important; }
 .g-calls.still .tw-calc .tw-expr span { border-right-color: transparent; }
 @media (prefers-reduced-motion: reduce) { .tw, .tw *, .tw *::before, .tw *::after { animation: none !important; transition: none !important; } .tw-calc .tw-expr span { border-right-color: transparent; } }
+
+/* ---- a tool asking the visitor a question (weather: where?) ---- */
+.g-call[data-st=ask] { border-color: color-mix(in srgb, var(--accent) 50%, var(--line-2)); } .g-call-st.ask { color: var(--accent); }
+.tw-ask { display: grid; gap: 12px; } .tw-askhead { display: flex; gap: 12px; align-items: flex-start; } .tw-askhead > i { font-size: 22px; color: var(--accent); animation: tw-pulse 1.8s ease-in-out infinite; } .tw-askhead b { font: 650 15px var(--sans); display: block; } .tw-askhead small { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.tw-askform { display: flex; flex-wrap: wrap; gap: 8px; } .tw-askform input { flex: 1 1 200px; min-width: 0; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg); color: var(--fg); font: 14px var(--sans); } .tw-askform input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.tw-btn { display: inline-flex; align-items: center; gap: 7px; padding: 9px 14px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--bg-2); color: var(--fg); font: 500 13px var(--mono); cursor: pointer; transition: .15s; } .tw-btn:hover { border-color: var(--accent); color: var(--accent); } .tw-btn.p { background: var(--accent); border-color: var(--accent); color: #fff; } .tw-btn.p:hover { background: var(--accent-2); color: #fff; } .tw-btn:disabled { opacity: .6; cursor: progress; }
+.tw-askmsg { font: 12px var(--mono); color: var(--accent); min-height: 0; } .tw-askmsg:empty { display: none; } .tw-askdone { display: inline-flex; align-items: center; gap: 8px; font: 12.5px var(--mono); color: var(--ok); }
+.tw-ask.done .tw-askhead > i { animation: none; color: var(--muted); }

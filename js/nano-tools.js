@@ -133,19 +133,44 @@
         Object.defineProperty(wiki, "_card", { value: { thumb: p.thumbnail && p.thumbnail.source, tagline: p.description || "" }, enumerable: false });
         return wiki;
       } },
-    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", description: "Current weather and a 3-day outlook for a place.",
-      args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas") },
+    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", timeout: 60000, description: "Current weather and a 3-day outlook for a place, or for where the visitor is.",
+      args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas — or \"here\" for the visitor's own location", false) },
       run: async function (a, ctx) {
-        var g = await netFetch("open-meteo.com", "place: " + a.location, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(String(a.location).split(",")[0]) + "&count=1&language=en&format=json", ctx.signal);
-        var pl = g.results && g.results[0]; if (!pl) return "Couldn't find a place called “" + a.location + "”.";
-        var w = await netFetch("open-meteo.com", "forecast for " + pl.name, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.latitude + "&longitude=" + pl.longitude + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
+        var q = String(a.location || "").trim(), here = !q || HERE.test(q), lat, lon, label = null;
+        if (here) {
+          // The visitor's own place comes from the browser's location API (they get the browser's permission prompt and can say no).
+          // If it's blocked or unavailable the tool asks for a place instead of guessing one.
+          try { var g = T.geo || await T.locate(); lat = g.lat; lon = g.lon; }
+          catch (e) { var need = new Error(e.message); need.ask = { kind: "location", reason: e.reason || "unavailable", message: e.message }; throw need; }
+        } else {
+          var parts = q.split(",").map(function (s) { return s.trim(); }), name = parts[0], region = parts.slice(1).join(" ").toLowerCase();
+          var gj = await netFetch("open-meteo.com", "place: " + q, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(name) + "&count=10&language=en&format=json", ctx.signal);
+          var cand = (gj.results || []).filter(function (r) { return !region || [r.admin1, r.country, r.country_code].some(function (f) { return f && String(f).toLowerCase().indexOf(region) > -1; }); });
+          cand = (cand.length ? cand : (region ? [] : gj.results || [])).slice().sort(function (x, y) { return (y.population || 0) - (x.population || 0); });   // the best-known place of that name
+          var pl = cand[0]; if (!pl) return "Couldn't find a place called “" + q + "”. Ask the visitor for a city and state or country.";
+          lat = pl.latitude; lon = pl.longitude; label = [pl.name, pl.admin1, pl.country].filter(Boolean).join(", ");
+        }
+        var w = await netFetch("open-meteo.com", here ? "forecast for your location (rounded to ~1 km)" : "forecast for " + label, "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
         var c = w.current || {}, d = w.daily || {};
-        var wx = { place: [pl.name, pl.admin1, pl.country].filter(Boolean).join(", "), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
+        var wx = { place: label || ("Near you · " + String(w.timezone || "your location").replace(/_/g, " ")), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
           next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) };
         Object.defineProperty(wx, "_sky", { value: { code: c.weather_code, day: c.is_day !== 0 }, enumerable: false });
         return wx;
       } }
   ];
+  var HERE = /^(here|local|locally|nearby|near me|near here|current|current (location|place|area)|my (current |local )?(location|area|city|town|place)|where i am|where i'm at|my area|home)$/i;
+  /** Asks the browser where the visitor is. Coordinates are rounded to ~1 km and kept only for this page view. */
+  T.geo = null;
+  T.locate = function () {
+    return new Promise(function (resolve, reject) {
+      function fail(reason, msg) { var e = new Error(msg); e.reason = reason; reject(e); }
+      if (!navigator.geolocation) return fail("unavailable", "This browser can't share a location.");
+      logNet("your browser", "asked for your location (nothing is sent anywhere yet)");
+      navigator.geolocation.getCurrentPosition(function (p) { T.geo = { lat: Math.round(p.coords.latitude * 100) / 100, lon: Math.round(p.coords.longitude * 100) / 100 }; resolve(T.geo); },
+        function (err) { err.code === 1 ? fail("denied", "Location access was blocked.") : err.code === 3 ? fail("timeout", "Finding your location took too long.") : fail("unavailable", "Your location isn't available right now."); },
+        { enableHighAccuracy: false, timeout: 12000, maximumAge: 10 * 60 * 1000 });
+    });
+  };
   // A few words for the card's status line.
   var BRIEF = {
     calculator: function (r) { return String(r.result); }, datetime: function (r) { return String(r.local).split(" at ")[1] || r.local; }, convert_units: function (r) { return r.result + " " + r.to; },
@@ -206,16 +231,16 @@
     return out;
   }
   T.format = function (calls) {
-    var done = calls.filter(function (c) { return c.st === "ok" || c.st === "err"; }); if (!done.length) return "";
+    var done = calls.filter(function (c) { return c.st === "ok" || c.st === "err" || c.st === "ask"; }); if (!done.length) return "";
     // The tail instruction matters: without it a small model tends to continue by repeating the block it was just given.
-    return "\n\n<tool_results>\n" + done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n") +
+    return "\n\n<tool_results>\n" + done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "ask" ? "could not run: " + (c.ask && c.ask.message || "a location is needed") + " Ask the user which place they mean (a card under your answer lets them type one or share their location). Do not guess a place." : c.st === "err" ? "error: " + c.error : c.text); }).join("\n") +
       "\n</tool_results>\nAnswer the user's message above in plain, natural language using these results (say where internet data came from). Never quote, repeat or mention the <tool_results> block itself.";
   };
   /** How a past tool turn is remembered when a chat is replayed into a fresh session: one short line, with none of the
       block's wording. The full block + instruction used to be replayed too, and a small model then imitated it on later turns. */
   T.note = function (calls) {
-    var done = (calls || []).filter(function (c) { return c.st === "ok" || c.st === "err"; }); if (!done.length) return "";
-    return "\n(Looked up for this message — " + done.map(function (c) { return c.name + ": " + (c.st === "err" ? "failed" : String(c.text || c.brief || "").slice(0, 220)); }).join("; ") + ")";
+    var done = (calls || []).filter(function (c) { return c.st === "ok" || c.st === "err" || c.st === "ask"; }); if (!done.length) return "";
+    return "\n(Looked up for this message — " + done.map(function (c) { return c.name + ": " + (c.st === "ask" ? "needed a place from the user" : c.st === "err" ? "failed" : String(c.text || c.brief || "").slice(0, 220)); }).join("; ") + ")";
   };
   /** Safety net: drops anything from where the model started echoing the tool block (or a remembered note) back. */
   T.stripEcho = function (text) {
@@ -226,7 +251,7 @@
   var HINT = {
     calculator: "Use it for any arithmetic, percentage or maths question.", datetime: "Use it for the current date or time, or the time in another place.", convert_units: "Use it whenever the user asks to convert between units.",
     about_will: "Use it for any question about Will Mercer, his work, projects or background.", visitor_info: "Use it when asked about the visitor's own visits to this site.", search_chats: "Use it when asked to find something from earlier chats.",
-    chat_stats: "Use it when asked how big or full this chat is.", portfolio_photos: "Use it for any question about Will's photos, his portfolio or portfolio images.", wikipedia: "Use it for facts about a topic, person, place or event.", weather: "Use it for the weather or temperature in a place."
+    chat_stats: "Use it when asked how big or full this chat is.", portfolio_photos: "Use it for any question about Will's photos, his portfolio or portfolio images.", wikipedia: "Use it for facts about a topic, person, place or event.", weather: "Use it for the weather or temperature in a place. When the visitor means their own location (my weather, local weather, here), pass location \"here\"."
   };
   T.tools.forEach(function (t) { t.hint = HINT[t.name] || ""; });
 
@@ -255,12 +280,17 @@
         call.key = key; calls.push(call); o.onUpdate && o.onUpdate(calls);
         var t0 = performance.now();
         try {
-          var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, 12000); })]);
+          var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, tool.timeout || 12000); })]);
           call.result = res; try { call.brief = tool.brief ? tool.brief(res, args) : ""; } catch (e) { call.brief = ""; }
           try { call.view = tool.view ? tool.view(res, args) : null; } catch (e) { call.view = null; }
           call.text = typeof res === "string" ? res : JSON.stringify(res); if (call.text.length > 1400) call.text = call.text.slice(0, 1400) + "…"; call.st = "ok";
-        } catch (e) { if (e && e.name === "AbortError" && o.signal && o.signal.aborted) throw e; call.st = "err"; call.error = (e && e.message) || "failed"; }
+        } catch (e) {
+          if (e && e.name === "AbortError" && o.signal && o.signal.aborted) throw e;
+          if (e && e.ask) { call.st = "ask"; call.ask = e.ask; call.error = e.message; call.brief = "needs a place"; }   // the tool needs the visitor to answer something: show a prompt, don't guess
+          else { call.st = "err"; call.error = (e && e.message) || "failed"; }
+        }
         call.ms = Math.round(performance.now() - t0); o.onUpdate && o.onUpdate(calls);
+        if (call.st === "ask") break;                                   // nothing more can be done until the visitor answers
       }
       return { calls: calls, aborted: false };
     } catch (e) {
