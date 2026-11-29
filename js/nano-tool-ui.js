@@ -80,7 +80,8 @@
     var list = v.photos || []; if (!list.length) return '<div class="tw tw-empty"><i class="bi bi-image"></i> No photos came back.</div>';
     return '<div class="tw tw-film">' + list.map(function (p, i) {
       var rot = [-2.2, 1.6, -1, 2.4, -1.6, 1.1, -2, 1.5][i % 8];
-      return '<button type="button" class="tw-frame" style="--i:' + i + ";--rot:" + rot + 'deg" data-zoom="' + esc(p.url) + '" aria-label="' + esc(p.alt) + '"><img alt="' + esc(p.alt) + '" src="' + esc(p.thumb) + '" data-fb="' + esc(p.url) + '" loading="lazy"><span class="tw-no">' + String(i + 1).padStart(2, "0") + "A</span></button>";
+      // data-src & co. are what the site's lightbox reads (js/site.js): clicking a photo opens it there, with "describe with AI".
+      return '<button type="button" class="tw-frame" style="--i:' + i + ";--rot:" + rot + 'deg" data-src="' + esc(p.url) + '" data-title="' + esc(p.title || p.alt) + '" data-alt="' + esc(p.alt) + '" data-note="' + esc(p.cat || "") + '" data-n="' + String(i + 1).padStart(2, "0") + '" aria-label="Open ' + esc(p.title || p.alt) + '"><img alt="' + esc(p.alt) + '" src="' + esc(p.thumb) + '" data-fb="' + esc(p.url) + '" loading="lazy"><span class="tw-no">' + String(i + 1).padStart(2, "0") + "A</span></button>";
     }).join("") + "</div>";
   }
 

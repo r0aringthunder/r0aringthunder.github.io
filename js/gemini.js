@@ -137,7 +137,7 @@
     var out = [];
     for (var i = 0; i < chat.messages.length; i++) {
       var m = chat.messages[i]; if (m.compacted || m.error || !m.text) continue; if (!out.length && m.role !== "user") continue;
-      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("") + (m.tools && m.tools.length && window.NanoTools ? NanoTools.format(m.tools) : ""), parts = [], lost = 0, kinds = m.media || [];
+      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("") + (m.tools && m.tools.length && window.NanoTools ? NanoTools.note(m.tools) : ""), parts = [], lost = 0, kinds = m.media || [];
       for (var k = 0; k < kinds.length; k++) {
         var md = kinds[k], usable = (md.kind === "image" && caps.img) || (md.kind === "audio" && caps.audio), blob = usable ? await Store.media.get(chat.id, md.id) : null;
         if (blob) parts.push({ type: md.kind, value: blob }); else lost++;
@@ -156,7 +156,14 @@
   function evict(keepId) {
     while (S.live.size >= 3) { var k = null; S.live.forEach(function (v, id) { if (k === null && id !== keepId) k = id; }); if (k === null) break; drop(k); }
   }
-  async function ensureSession(chat, monitor) {
+  /** One session per chat, built once even if two things ask at the same moment (a send and a background rebuild). */
+  function ensureSession(chat, monitor) {
+    var l = S.live.get(chat.id); if (l && l.sig === sigOf(chat)) return Promise.resolve(l.session);
+    S.building = S.building || {}; if (S.building[chat.id]) return S.building[chat.id];
+    var p = buildSession(chat, monitor); S.building[chat.id] = p;
+    var done = function () { delete S.building[chat.id]; }; p.then(done, done); return p;
+  }
+  async function buildSession(chat, monitor) {
     var sig = sigOf(chat), l = S.live.get(chat.id);
     if (l && l.sig === sig) return l.session;
     drop(chat.id); evict(chat.id);
@@ -302,6 +309,9 @@
       // milliseconds made them flash and lose their open/closed state) and are replaced only when a call changes.
       var ex = $(".g-calls", body), a = $(".g-ans", body);
       if (a && ((!calls && !ex) || (ex && ex.dataset.sig === sigOfCalls(m.tools)))) { a.innerHTML = ans + '<span class="g-caret"></span>'; return; }
+      if (ex && !a && ex.dataset.sig === sigOfCalls(m.tools)) {   // first text after the tools: keep the cards exactly as they are, replace only what follows them
+        while (ex.nextSibling) ex.nextSibling.remove(); ex.insertAdjacentHTML("afterend", '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'); return;
+      }
       body.innerHTML = calls + '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'; if (calls && window.NanoToolUI) NanoToolUI.animate(body); return;
     }
     if (final) {
@@ -413,11 +423,12 @@
         var routed = await NanoTools.route({
           text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal,
           create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
-          onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); }
+          onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); toBottom(); }   // cards add height: keep following them (unless the reader scrolled away)
         });
         calls = routed.calls; skipModel = routed.aborted; if (routed.failed) toast("Tools were skipped: " + routed.failed);
         toolNote = NanoTools.format(calls); um.tools = persistCalls(calls);
-        if (!calls.length) abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>';
+        if (!calls.length) abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>'; else abody.insertAdjacentHTML("beforeend", '<span class="g-typing"><i></i><i></i><i></i></span>');   // the answer is still on its way
+        toBottom();
       }
       var parts = [{ type: "text", value: full + toolNote }].concat(mediaAtts.map(function (a) { return { type: a.kind, value: a.blob }; }));
       var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full + toolNote;
@@ -464,6 +475,11 @@
       if (am.text || errMsg) chat.messages.push(am);
       abody.innerHTML = ""; if (am.text) { fillBody(abody, am, true); abody.parentNode.dataset.i = chat.messages.indexOf(am); if (errMsg) abody.parentNode.classList.add("err"); } else abody.parentNode.remove();
       syncUsage(chat, session); save(chat); drawMeters(); toBottom();
+      if (calls.length) {
+        // This session still holds the full tool-results block in the turn it just answered, and a small model imitates what it
+        // has seen. Let go of it and warm a fresh one: replayed from the saved chat, the turn is only a one-line note.
+        drop(chat.id); ensureSession(chat).then(function () { if (S.chat && S.chat.id === chat.id) { drawMeters(); renderList(); } }, function () {});
+      }
       if (!errMsg && !stopped) { afterReply(chat, session); }
     } catch (e) { sessionError(e); }
     S.ctl = null; setBusy(false); ui.input.focus(); drawHint();

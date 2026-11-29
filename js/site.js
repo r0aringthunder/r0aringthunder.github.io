@@ -102,7 +102,7 @@
     var tb = $("#theme-btn"); if (tb) tb.addEventListener("click", toggleTheme);
     var mb = $("#menu-btn"), ln = $("#links"); if (mb) mb.addEventListener("click", function () { mb.setAttribute("aria-expanded", ln.classList.toggle("open")); });
     $$("[data-pal]").forEach(function (b) { b.addEventListener("click", open); });
-    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".fr[data-src]"); if (b) lightbox(b); });
+    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".fr[data-src], .tw-frame[data-src]"); if (b) lightbox(b); });   // contact-sheet frames and photos shown by an AI tool
     $$(".spot").forEach(function (c) { c.addEventListener("pointermove", function (e) { var r = c.getBoundingClientRect(); c.style.setProperty("--mx", e.clientX - r.left + "px"); c.style.setProperty("--my", e.clientY - r.top + "px"); }); });
     document.addEventListener("keydown", function (e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); pal && pal.classList.contains("open") ? close() : open(); }

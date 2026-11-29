@@ -120,7 +120,7 @@
         var meta = document.querySelector('meta[name="photo-api"]'); if (!meta) throw new Error("This page has no portfolio feed.");
         var n = Math.max(1, Math.min(8, +a.limit || 4)), j = await netFetch("southshore.photo", "portfolio feed (" + n + " photos)", meta.content + "?per_page=" + n, ctx.signal);
         var items = j.data || [], out = items.map(function (p) { return { title: p.caption, description: p.alt, category: p.category, url: p.url }; });
-        Object.defineProperty(out, "_photos", { value: items.map(function (p) { return { thumb: p.thumb_url || p.url, url: p.url, alt: p.alt || p.caption || "photo", w: p.width, h: p.height }; }), enumerable: false });   // for the card only: the model never sees these
+        Object.defineProperty(out, "_photos", { value: items.map(function (p) { return { thumb: p.thumb_url || p.url, url: p.url, alt: p.alt || p.caption || "photo", title: p.caption || p.alt || "Photo", cat: p.category || "", w: p.width, h: p.height }; }), enumerable: false });   // for the card only: the model never sees these
         return out;
       } },
     { name: "wikipedia", group: "web", net: "en.wikipedia.org", icon: "globe2", description: "Look a topic up on Wikipedia and get the opening summary.",
@@ -178,8 +178,23 @@
   };
   function sig(t) { return t.name + "(" + Object.keys(t.args).map(function (k) { return k + (t.args[k].required ? "" : "?") + ": " + t.args[k].type; }).join(", ") + ")"; }
 
+  /** A small model writes arguments badly: single quotes, bare keys, trailing commas, or just the value instead of an object.
+      Repair what can be repaired, and when a tool needs nothing, run it with its defaults instead of failing. */
+  function parseArgs(tool, raw) {
+    if (raw && typeof raw === "object") return raw;
+    var s = String(raw == null ? "" : raw).trim(); if (!s) return {};
+    try { return JSON.parse(s); } catch (e) {}
+    var m = s.match(/\{[\s\S]*\}/), t = (m ? m[0] : s).replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+    try { return JSON.parse(t); } catch (e) {}
+    t = t.replace(/,\s*([}\]])/g, "$1").replace(/'([^']*)'/g, '"$1"').replace(/([{,]\s*)([A-Za-z_]\w*)\s*:/g, '$1"$2":');
+    try { return JSON.parse(t); } catch (e) {}
+    var req = Object.keys(tool.args).filter(function (k) { return tool.args[k].required; });
+    if (req.length === 1 && !/^[{\[]/.test(s)) { var o = {}; o[req[0]] = s.replace(/^["']|["']$/g, ""); return o; }   // wrote the value instead of an object
+    if (!req.length) return {};                                                                                           // nothing is required: use the defaults
+    throw new Error("Arguments weren't valid JSON.");
+  }
   function validate(tool, raw) {
-    var a = raw; if (typeof a === "string") { try { a = JSON.parse(a); } catch (e) { throw new Error("Arguments weren't valid JSON."); } }
+    var a = parseArgs(tool, raw);
     if (!a || typeof a !== "object" || Array.isArray(a)) a = {};
     var out = {};
     Object.keys(tool.args).forEach(function (k) {
@@ -196,11 +211,24 @@
     return "\n\n<tool_results>\n" + done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n") +
       "\n</tool_results>\nAnswer the user's message above in plain, natural language using these results (say where internet data came from). Never quote, repeat or mention the <tool_results> block itself.";
   };
-  /** Safety net: drops anything from where the model started echoing the tool block back. */
+  /** How a past tool turn is remembered when a chat is replayed into a fresh session: one short line, with none of the
+      block's wording. The full block + instruction used to be replayed too, and a small model then imitated it on later turns. */
+  T.note = function (calls) {
+    var done = (calls || []).filter(function (c) { return c.st === "ok" || c.st === "err"; }); if (!done.length) return "";
+    return "\n(Looked up for this message — " + done.map(function (c) { return c.name + ": " + (c.st === "err" ? "failed" : String(c.text || c.brief || "").slice(0, 220)); }).join("; ") + ")";
+  };
+  /** Safety net: drops anything from where the model started echoing the tool block (or a remembered note) back. */
   T.stripEcho = function (text) {
-    var i = String(text).search(/\n*(<\/?tool_results|\[Tool results|Tool results\s*[—-])/i);
+    var i = String(text).search(/\n*(<\/?tool_results|\[Tool results|Tool results\s*[—-]|\(Looked up for this message|Answer the user's message above in plain)/i);
     return i < 0 ? text : text.slice(0, i).replace(/\s+$/, "");
   };
+  // What the router is told about when to reach for each tool (the Agent tab shows only the plain description).
+  var HINT = {
+    calculator: "Use it for any arithmetic, percentage or maths question.", datetime: "Use it for the current date or time, or the time in another place.", convert_units: "Use it whenever the user asks to convert between units.",
+    about_will: "Use it for any question about Will Mercer, his work, projects or background.", visitor_info: "Use it when asked about the visitor's own visits to this site.", search_chats: "Use it when asked to find something from earlier chats.",
+    chat_stats: "Use it when asked how big or full this chat is.", portfolio_photos: "Use it for any question about Will's photos, his portfolio or portfolio images.", wikipedia: "Use it for facts about a topic, person, place or event.", weather: "Use it for the weather or temperature in a place."
+  };
+  T.tools.forEach(function (t) { t.hint = HINT[t.name] || ""; });
 
   /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
   T.route = async function (o) {
@@ -210,7 +238,7 @@
     var system = "You are the tool-routing step of an assistant. Decide whether a tool is needed to answer the user's latest message.\n" +
       "Use a tool only when it clearly helps: exact arithmetic, the current date or time, unit conversion, live facts, or data about this site, the visitor or this chat. " +
       "If the message can be answered from general knowledge or the conversation, choose \"done\". Never call the same tool twice with the same arguments.\n\nTools:\n" +
-      tools.map(function (t) { return "- " + sig(t) + " — " + t.description; }).join("\n") +
+      tools.map(function (t) { return "- " + sig(t) + " — " + t.description + (t.hint ? " " + t.hint : ""); }).join("\n") +
       "\n\nReply ONLY with JSON. For action \"call\", set \"tool\" and put the arguments as a JSON object written as a string in \"args\", for example {\"action\":\"call\",\"tool\":\"calculator\",\"args\":\"{\\\"expression\\\":\\\"2+2\\\"}\"}. Use {\"action\":\"done\"} when no (more) tools are needed.";
     var session = null;
     try {
