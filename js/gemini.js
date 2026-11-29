@@ -137,7 +137,7 @@
     var out = [];
     for (var i = 0; i < chat.messages.length; i++) {
       var m = chat.messages[i]; if (m.compacted || m.error || !m.text) continue; if (!out.length && m.role !== "user") continue;
-      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join(""), parts = [], lost = 0, kinds = m.media || [];
+      var extra = (m.files || []).map(function (f) { return "\n\n--- Attached file: " + f.name + (f.truncated ? " (truncated)" : "") + " ---\n" + f.text; }).join("") + (m.tools && m.tools.length && window.NanoTools ? NanoTools.format(m.tools) : ""), parts = [], lost = 0, kinds = m.media || [];
       for (var k = 0; k < kinds.length; k++) {
         var md = kinds[k], usable = (md.kind === "image" && caps.img) || (md.kind === "audio" && caps.audio), blob = usable ? await Store.media.get(chat.id, md.id) : null;
         if (blob) parts.push({ type: md.kind, value: blob }); else lost++;
@@ -230,16 +230,41 @@
   function setTitle(t, auto) { S.chat.title = (t || "New chat").slice(0, 60); S.chat.titleAuto = !!auto; ui.title.value = S.chat.title; save(); }
 
   /* ---------- rendering ---------- */
+  var TOOL_IDEAS = { calculator: "What is 18% of 2,340?", datetime: "What time is it in Tokyo right now?", convert_units: "How many miles is 10 km?", wikipedia: "Tell me about the Library of Alexandria", weather: "What’s the weather in Hammond, Louisiana?", about_will: "What has Will built with Laravel?", search_chats: "Which of my chats mention budgets?", chat_stats: "How full is this chat’s context?", portfolio_photos: "What are Will’s latest photos like?", visitor_info: "How many times have I visited this site?" };
+  function toolIdeas(chat) { return toolsOn(chat) ? NanoTools.available(chat.settings.tools.enabled).map(function (t) { return TOOL_IDEAS[t.name]; }).filter(Boolean).slice(0, 3) : []; }
   function emptyState() {
     var p = persona(S.chat.persona) || PERSONAS[0];
     var e = el("div", "g-empty", '<div class="g-orb"></div><h2>Gemini Nano <span class="acc">· ' + esc(p.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Chats are saved in this browser only.' + (caps.img ? " Attach photos" : "") + (caps.audio ? (caps.img ? " or record audio" : " Record audio") : "") + (caps.img || caps.audio ? " to ask about them." : "") + '</p><div class="g-ideas"></div>');
-    p.ideas.forEach(function (t) { var b = el("button", "g-idea", esc(t)); b.type = "button"; b.addEventListener("click", function () { send(t); }); $(".g-ideas", e).appendChild(b); });
+    p.ideas.slice(0, toolsOn(S.chat) ? 1 : 3).concat(toolIdeas(S.chat)).forEach(function (t) { var b = el("button", "g-idea", esc(t)); b.type = "button"; b.addEventListener("click", function () { send(t); }); $(".g-ideas", e).appendChild(b); });
     ui.log.appendChild(e);
   }
   function msgNode(m, idx) {
     var d = el("div", "g-msg " + (m.role === "user" ? "user" : "ai") + (m.kind === "context" ? " ctx" : "") + (m.error ? " err" : ""));
     d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
     fillBody($(".g-body", d), m, true); return d;
+  }
+  /* ---------- tool calls: the cards shown above an answer ---------- */
+  function briefOf(c) {
+    if (c.brief) return c.brief;
+    if (c.result && typeof c.result === "object" && c.result.result !== undefined) return String(c.result.result);
+    var t = c.text || ""; try { var j = JSON.parse(t); if (j && j.result !== undefined) return String(j.result); } catch (e) {}
+    return t.replace(/[{}"\[\]]/g, "").slice(0, 44);
+  }
+  function prettyResult(c) { var t = c.result !== undefined ? c.result : c.text; if (typeof t === "string") { try { return JSON.stringify(JSON.parse(t), null, 2); } catch (e) { return t; } } return JSON.stringify(t, null, 2); }
+  function callsHtml(calls) {
+    return '<div class="g-calls">' + calls.map(function (c) {
+      var line = Object.keys(c.args || {}).map(function (k) { return k + ": " + c.args[k]; }).join(", ");
+      var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> ' + esc(c.error || "failed") + "</span>";
+      var net = c.host ? '<span class="g-call-net" title="This tool sent a request to ' + esc(c.host) + '"><i class="bi bi-globe2"></i> ' + esc(c.host) + "</span>" : "";
+      return '<details class="g-call" data-st="' + c.st + '"' + (c.st === "run" ? " open" : "") + '><summary><i class="bi bi-' + esc(c.icon || "tools") + '"></i><b>' + esc(c.name) + "</b><code>" + esc(line) + "</code>" + net + status + "</summary>" +
+        '<div class="g-call-body"><div><small>arguments</small><pre>' + esc(JSON.stringify(c.args || {}, null, 2)) + "</pre></div><div><small>" + (c.st === "err" ? "error" : "result") + "</small><pre>" + esc(c.st === "err" ? (c.error || "") : c.st === "run" ? "…" : prettyResult(c)) + "</pre></div></div></details>";
+    }).join("") + "</div>";
+  }
+  /** What is saved with a message: enough to show the card and to replay the result, not the whole payload. */
+  function persistCalls(calls) { return (calls || []).filter(function (c) { return c.st !== "run"; }).map(function (c) { return { name: c.name, group: c.group, icon: c.icon, host: c.host, args: c.args, st: c.st, text: c.text, brief: c.brief, error: c.error, ms: c.ms }; }); }
+  function toolsOn(chat) { var t = chat.settings.tools; return !!(window.NanoTools && t && t.on && NanoTools.available(t.enabled).length); }
+  function recentContext(chat) {
+    return chat.messages.filter(function (m) { return !m.compacted && !m.error && m.text && m.kind !== "context"; }).slice(-4).map(function (m) { return (m.role === "user" ? "User: " : "Assistant: ") + m.text.slice(0, 400); }).join("\n");
   }
   var urls = {};
   function mediaUrl(chatId, id) {
@@ -266,7 +291,7 @@
       body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
       hydrate(body); return;
     }
-    var html = m.json ? Md.code("json", m.json) : Md.render(m.text || "");
+    var html = (m.tools && m.tools.length ? callsHtml(m.tools) : "") + (m.json ? Md.code("json", m.json) : Md.render(m.text || ""));
     if (final) {
       var meta = [];
       if (m.tokens) meta.push("+" + fmt(m.tokens) + " tok"); if (m.stopped) meta.push("stopped"); if (m.constraint) meta.push(m.constraint);
@@ -299,6 +324,7 @@
     if (chat.langOut !== "en" || chat.langIn !== "en") chips.push('<span class="tag">' + esc(chat.langIn) + " → " + esc(chat.langOut) + "</span>");
     chips.push('<span class="tag' + (pct >= chat.settings.compactAt ? " hot" : "") + '"><i class="bi bi-speedometer2"></i> ' + (eff ? fmt(u.used) + "/" + fmt(eff) : "—") + "</span>");
     if (chat.compactions) chips.push('<span class="tag"><i class="bi bi-archive"></i> ' + chat.compactions + "×</span>");
+    if (toolsOn(chat)) { var av = NanoTools.available(chat.settings.tools.enabled); chips.push('<span class="tag"><i class="bi bi-tools"></i> ' + av.length + " tool" + (av.length === 1 ? "" : "s") + "</span>"); if (av.some(function (t) { return t.group === "web"; })) chips.push('<span class="tag hot" title="Internet tools are on: only a tool\'s own query leaves this device"><i class="bi bi-globe2"></i> internet</span>'); }
     if (chat.settings.constraint.mode !== "none") chips.push('<span class="tag"><i class="bi bi-braces"></i> ' + chat.settings.constraint.mode + "</span>");
     ui.chips.innerHTML = chips.join("");
   }
@@ -367,18 +393,33 @@
       if (chat.titleAuto && chat.messages.length === 1) setTitle(text.replace(/\s+/g, " ").slice(0, 42), true);
       save(chat);
 
-      var parts = [{ type: "text", value: full }].concat(mediaAtts.map(function (a) { return { type: a.kind, value: a.blob }; }));
-      var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full;
+      // Tools: a short router session decides whether any tool would help, we run them here, and the chat session
+      // (below) then answers with the results in front of it. See js/nano-tools.js.
+      var calls = [], skipModel = false, toolNote = "";
+      if (toolsOn(chat)) {
+        abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
+        var routed = await NanoTools.route({
+          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal,
+          create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
+          onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); }
+        });
+        calls = routed.calls; skipModel = routed.aborted; if (routed.failed) toast("Tools were skipped: " + routed.failed);
+        toolNote = NanoTools.format(calls); um.tools = persistCalls(calls);
+        if (!calls.length) abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>';
+      }
+      var parts = [{ type: "text", value: full + toolNote }].concat(mediaAtts.map(function (a) { return { type: a.kind, value: a.blob }; }));
+      var payload = (mediaAtts.length || prefill) ? [{ role: "user", content: parts }].concat(prefill ? [{ role: "assistant", content: prefill, prefix: true }] : []) : full + toolNote;
       var po = Object.assign({ signal: S.ctl.signal }, cons || {}), before = usageOf(session), acc = "", mode = null, prev = null, raf = 0, stopped = false, errMsg = null;
       var lastPaint = 0;
       function paint() {
         raf = 0; var now = performance.now(); if (now - lastPaint < 60) { raf = requestAnimationFrame(paint); return; }   // ~16 repaints a second is plenty, and keeps selection and scrolling calm
-        lastPaint = now; var sc = snapScroll(abody);                            // re-rendering rebuilds code blocks: keep their horizontal scroll
-        fillBody(abody, { role: "assistant", text: (prefill || "") + acc }, false); applyScroll(abody, sc);
+        lastPaint = now; var sc = snapScroll(abody), op = $$("details.g-call", abody).map(function (d) { return d.open; });   // re-rendering rebuilds code blocks and tool cards: keep their scroll and open state
+        fillBody(abody, { role: "assistant", text: (prefill || "") + acc, tools: calls }, false); applyScroll(abody, sc); $$("details.g-call", abody).forEach(function (d, i) { if (op[i] !== undefined) d.open = op[i]; });
         if (pref("autoscroll", true)) toBottom(); else jumpBtn();
       }
       try {
-        if (st.stream) {
+        if (skipModel) stopped = true;
+        else if (st.stream) {
           var stream = session.promptStreaming(payload, po);
           for await (var chunk of stream) {
             if (mode === null && prev !== null) mode = chunk.length > prev.length && chunk.indexOf(prev) === 0 ? "full" : "delta";
@@ -405,6 +446,7 @@
       if (errMsg) am.text = "⚠️ " + errMsg;
       if (cons && !errMsg) { am.constraint = cons.responseConstraint instanceof RegExp ? "regex" : "schema"; try { am.json = JSON.stringify(JSON.parse(acc), null, 2); } catch (e) {} }
       if (stopped && !full) am.text = "";
+      if (calls.length) am.tools = persistCalls(calls);
       if (am.text || errMsg) chat.messages.push(am);
       abody.innerHTML = ""; if (am.text) { fillBody(abody, am, true); abody.parentNode.dataset.i = chat.messages.indexOf(am); if (errMsg) abody.parentNode.classList.add("err"); } else abody.parentNode.remove();
       syncUsage(chat, session); save(chat); drawMeters(); toBottom();
@@ -614,6 +656,42 @@
     tabs.forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
     $$(".g-pane").forEach(function (p) { p.hidden = p.dataset.pane !== t; }); Store.setPref("tab", t);
   }
+  /* ---------- Agent tab: tools, internet switch, network log ---------- */
+  function renderNetLog() {
+    var ul = $("#s-netlog"); if (!ul || !window.NanoTools) return; ul.innerHTML = ""; var log = NanoTools.netlog;
+    if (!log.length) { ul.innerHTML = '<li class="g-nolog">No requests yet — nothing has left this page.</li>'; return; }
+    log.slice(0, 8).forEach(function (e) { ul.appendChild(el("li", null, '<i class="bi bi-arrow-up-right"></i><b>' + esc(e.host) + "</b><span>" + esc(e.what) + "</span><time>" + new Date(e.t).toLocaleTimeString() + "</time>")); });
+  }
+  function renderAgent() {
+    var chat = S.chat; if (!chat || !window.NanoTools) return;
+    var t = chat.settings.tools, net = pref("net", false) === true, box = $("#s-tools-list");
+    $("#s-tools-on").checked = !!t.on; $("#s-tools-steps").value = t.steps; $("#s-tools-steps-v").textContent = t.steps + (t.steps === 1 ? " call" : " calls"); $("#s-net").checked = net;
+    box.innerHTML = '<h3 class="g-ch">Tools</h3>';
+    ["local", "site", "app", "web"].forEach(function (g) {
+      var list = NanoTools.tools.filter(function (x) { return x.group === g; }); if (!list.length) return;
+      box.appendChild(el("div", "g-tg", "<span>" + esc(NanoTools.GROUPS[g]) + "</span>" + (g === "web" ? "<em>" + (net ? "allowed" : "off — enable under Internet below") + "</em>" : "")));
+      list.forEach(function (tool) {
+        var on = t.enabled.indexOf(tool.name) > -1, dis = tool.group === "web" && !net;
+        var row = el("label", "g-tool-row" + (dis ? " dim" : ""), '<input type="checkbox"' + (on ? " checked" : "") + '><span class="g-knob"></span><span class="g-sw-t"><b><i class="bi bi-' + tool.icon + '"></i> ' + esc(tool.name) + (tool.net ? ' <span class="g-call-net"><i class="bi bi-globe2"></i> ' + esc(tool.net) + "</span>" : "") + "</b><small>" + esc(tool.description) + "</small></span>");
+        $("input", row).addEventListener("change", function () { var i = t.enabled.indexOf(tool.name); if (this.checked && i < 0) t.enabled.push(tool.name); else if (!this.checked && i > -1) t.enabled.splice(i, 1); save(); drawMeters(); if (!S.chat.messages.length) renderChat(); });
+        box.appendChild(row);
+      });
+    });
+    renderNetLog();
+  }
+  function initAgent() {
+    if (!window.NanoTools) { $$('[data-tab=agent], [data-pane=agent]').forEach(function (n) { n.hidden = true; }); return; }
+    $("#s-tools-on").addEventListener("change", function () { var v = this.checked; setSet(function (st) { st.tools.on = v; }); drawMeters(); if (!S.chat.messages.length) renderChat(); toast(v ? "Tools are on for this chat." : "Tools are off for this chat."); });
+    $("#s-tools-steps").addEventListener("input", function () { $("#s-tools-steps-v").textContent = this.value + (+this.value === 1 ? " call" : " calls"); });
+    $("#s-tools-steps").addEventListener("change", function () { var v = +this.value; setSet(function (st) { st.tools.steps = v; }); });
+    $("#s-net").addEventListener("change", function () {
+      var v = this.checked;
+      if (v && !confirm("Turn on internet tools?\n\nWhen the model uses one, only that tool’s own query (a place name, a search term) is sent to the site named on the tool — Wikipedia, Open-Meteo or southshore.photo. Your messages and chats never leave this device.\n\nEvery request is listed under Internet.")) { this.checked = false; return; }
+      Store.setPref("net", v); renderAgent(); drawMeters(); if (S.chat && !S.chat.messages.length) renderChat(); toast(v ? "Internet tools allowed." : "Internet tools off.");
+    });
+    $("#g-netclear").addEventListener("click", function () { NanoTools.netlog.length = 0; renderNetLog(); });
+    NanoTools.onNet(renderNetLog); syncers.push(renderAgent);
+  }
   /** Display options live in the browser, not in a chat: they follow you to every chat. */
   function applyView() { $(".g-app").classList.toggle("nowrap", pref("wrap", true) === false); }
   function initView() {
@@ -623,7 +701,7 @@
     }); applyView();
   }
   function initPanel() {
-    initView();
+    initView(); initAgent();
     $$(".g-tabs button").forEach(function (b, i, all) {
       b.addEventListener("click", function () { setTab(b.dataset.tab); });
       b.addEventListener("keydown", function (e) { var d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (!d) return; var n = all[(i + d + all.length) % all.length]; n.focus(); setTab(n.dataset.tab); });

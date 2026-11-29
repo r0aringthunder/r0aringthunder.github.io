@@ -1,0 +1,218 @@
+/* NanoTools — tool use for the on-device model.
+
+   Chrome's Prompt API has no tool calling that ships today (the explainer's `tools` option is only a proposal), so the
+   loop is run here, with the structured output the API does support:
+
+     1. A short-lived "router" session is shown the enabled tools and the user's message and must answer with JSON:
+        { action: "call" | "done", tool, args }.  (responseConstraint keeps it to that shape.)
+     2. Each call is validated against the tool's argument list, run here in the page, and its result fed back to the router.
+        After "done" (or a step limit) the results are handed to the normal chat session, which writes the answer.
+
+   Local tools never leave the machine. Tools that talk to the internet are off until the visitor turns on
+   "Allow internet tools", are listed per tool, and every request they make is written to a visible log. */
+(function () {
+  "use strict";
+  var T = window.NanoTools = {}, enc = encodeURIComponent;
+  function pref(k, d) { try { var p = JSON.parse(localStorage.getItem("gnano:v1:prefs") || "{}"); return p[k] === undefined ? d : p[k]; } catch (e) { return d; } }
+
+  /* ---------- the network log + the one place tools may touch the internet ---------- */
+  T.netlog = []; var netListeners = [];
+  T.onNet = function (f) { netListeners.push(f); };
+  function logNet(host, what) { T.netlog.unshift({ t: Date.now(), host: host, what: what }); T.netlog.length = Math.min(T.netlog.length, 30); netListeners.forEach(function (f) { try { f(); } catch (e) {} }); }
+  async function netFetch(host, what, url, signal) {
+    if (pref("net", false) !== true) throw new Error("Internet tools are turned off (Agent → Internet).");
+    logNet(host, what);
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
+    if (signal) signal.addEventListener("abort", function () { ctl.abort(); });
+    try { var r = await fetch(url, { signal: ctl.signal, headers: { Accept: "application/json" } }); if (!r.ok) throw new Error(host + " answered " + r.status); return await r.json(); }
+    catch (e) { if (e && e.name === "AbortError" && !(signal && signal.aborted)) throw new Error(host + " took too long to answer."); throw e; }
+    finally { clearTimeout(t); }
+  }
+
+  /* ---------- calculator: a small parser, no eval ---------- */
+  var FN = { sqrt: Math.sqrt, abs: Math.abs, sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, ln: Math.log, log: Math.log10, log2: Math.log2, exp: Math.exp, floor: Math.floor, ceil: Math.ceil, round: Math.round, min: Math.min, max: Math.max, pow: Math.pow };
+  var CONST = { pi: Math.PI, e: Math.E };
+  function calc(src) {
+    var s = String(src).toLowerCase().replace(/,(?=\d{3}\b)/g, "").replace(/×/g, "*").replace(/÷/g, "/").replace(/\bof\b/g, "*").replace(/(\d+(?:\.\d+)?)\s*%/g, "($1/100)").replace(/\^/g, "**");
+    var re = /\s*(\d+\.?\d*(?:e[+-]?\d+)?|\.\d+|[a-z_][a-z0-9_]*|\*\*|[-+*\/%(),])/y, tok = [], m, pos = 0;
+    while (pos < s.length && (m = (re.lastIndex = pos, re.exec(s)))) { tok.push(m[1]); pos = re.lastIndex; }
+    if (s.slice(pos).trim()) throw new Error("Can't read “" + s.slice(pos).trim().slice(0, 12) + "” in the expression.");
+    var i = 0;
+    function peek() { return tok[i]; } function next() { return tok[i++]; }
+    function expr() { var v = term(); while (peek() === "+" || peek() === "-") v = next() === "+" ? v + term() : v - term(); return v; }
+    function term() { var v = power(); while (peek() === "*" || peek() === "/" || peek() === "%") { var o = next(), r = power(); v = o === "*" ? v * r : o === "/" ? v / r : v % r; } return v; }
+    function power() { var b = unary(); if (peek() === "**") { next(); return Math.pow(b, power()); } return b; }
+    function unary() { if (peek() === "-") { next(); return -unary(); } if (peek() === "+") { next(); return unary(); } return primary(); }
+    function primary() {
+      var t = next(); if (t === undefined) throw new Error("The expression ends too soon.");
+      if (t === "(") { var v = expr(); if (next() !== ")") throw new Error("Missing a closing parenthesis."); return v; }
+      if (/^[\d.]/.test(t)) return parseFloat(t);
+      if (CONST[t] !== undefined) return CONST[t];
+      if (FN[t]) { if (next() !== "(") throw new Error(t + " needs parentheses."); var a = []; if (peek() !== ")") { a.push(expr()); while (peek() === ",") { next(); a.push(expr()); } } if (next() !== ")") throw new Error("Missing a closing parenthesis."); return FN[t].apply(null, a); }
+      throw new Error("Don't know “" + t + "”.");
+    }
+    var out = expr(); if (i < tok.length) throw new Error("Unexpected “" + tok[i] + "”.");
+    if (!isFinite(out)) throw new Error("That isn't a finite number.");
+    return Math.round(out * 1e10) / 1e10;
+  }
+
+  /* ---------- unit conversion ---------- */
+  var U = {
+    length: { m: 1, km: 1000, cm: .01, mm: .001, mi: 1609.344, yd: .9144, ft: .3048, in: .0254 },
+    mass: { kg: 1, g: .001, mg: 1e-6, lb: .45359237, oz: .028349523125, st: 6.35029318 },
+    volume: { l: 1, ml: .001, gal: 3.785411784, qt: .946352946, pt: .473176473, cup: .2365882365, floz: .0295735296, tbsp: .0147867648, tsp: .00492892159 },
+    speed: { "m/s": 1, "km/h": 1 / 3.6, mph: .44704, kn: .514444444 },
+    data: { b: 1, kb: 1e3, mb: 1e6, gb: 1e9, tb: 1e12 },
+    time: { s: 1, min: 60, h: 3600, d: 86400, wk: 604800 }
+  };
+  var ALIAS = { meter: "m", meters: "m", metre: "m", metres: "m", kilometer: "km", kilometers: "km", kilometre: "km", kilometres: "km", mile: "mi", miles: "mi", foot: "ft", feet: "ft", inch: "in", inches: "in", yard: "yd", yards: "yd", pound: "lb", pounds: "lb", lbs: "lb", kilogram: "kg", kilograms: "kg", gram: "g", grams: "g", ounce: "oz", ounces: "oz", liter: "l", liters: "l", litre: "l", litres: "l", gallon: "gal", gallons: "gal", kph: "km/h", "kmh": "km/h", knot: "kn", knots: "kn", second: "s", seconds: "s", sec: "s", minute: "min", minutes: "min", hour: "h", hours: "h", hr: "h", day: "d", days: "d", week: "wk", weeks: "wk", celsius: "c", centigrade: "c", fahrenheit: "f", kelvin: "k", "°c": "c", "°f": "f", cups: "cup" };
+  function unit(u) { u = String(u).toLowerCase().replace(/\s+/g, ""); return ALIAS[u] || u; }
+  function convert(v, from, to) {
+    from = unit(from); to = unit(to); v = +v; if (!isFinite(v)) throw new Error("value must be a number.");
+    var temp = { c: 1, f: 1, k: 1 };
+    if (temp[from] && temp[to]) { var c = from === "c" ? v : from === "f" ? (v - 32) * 5 / 9 : v - 273.15; return Math.round((to === "c" ? c : to === "f" ? c * 9 / 5 + 32 : c + 273.15) * 1e6) / 1e6; }
+    for (var k in U) if (U[k][from] != null && U[k][to] != null) return Math.round(v * U[k][from] / U[k][to] * 1e8) / 1e8;
+    throw new Error("Can't convert " + from + " to " + to + ".");
+  }
+
+  /* ---------- weather codes (WMO) ---------- */
+  var WMO = { 0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "heavy freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "violent rain showers", 95: "thunderstorm", 96: "thunderstorm with hail", 99: "severe thunderstorm with hail" };
+
+  /* ---------- the tools ---------- */
+  function arg(type, desc, req) { return { type: type, desc: desc, required: req !== false }; }
+  T.tools = [
+    { name: "calculator", group: "local", icon: "calculator", description: "Exact arithmetic. Supports + - * / ^ %, parentheses, sqrt, abs, round, min, max, log, ln, sin, cos, tan, pi, e.",
+      args: { expression: arg("string", "e.g. 0.18 * 2340 or sqrt(144) + 3^2") }, run: function (a) { return { expression: a.expression, result: calc(a.expression) }; } },
+    { name: "datetime", group: "local", icon: "clock", description: "The current date and time, optionally in another time zone.",
+      args: { timezone: arg("string", "IANA name such as America/Chicago or Asia/Tokyo; omit for the visitor's own", false) },
+      run: function (a) {
+        var tz = a.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone, d = new Date();
+        try { return { timezone: tz, iso: d.toISOString(), local: new Intl.DateTimeFormat("en-US", { timeZone: tz, dateStyle: "full", timeStyle: "long" }).format(d) }; } catch (e) { throw new Error("Unknown time zone “" + tz + "”."); }
+      } },
+    { name: "convert_units", group: "local", icon: "arrow-left-right", description: "Convert between units of length, mass, volume, speed, data size, time and temperature.",
+      args: { value: arg("number", "the amount"), from: arg("string", "unit such as km, lb, mph, gb, c"), to: arg("string", "unit to convert to") },
+      run: function (a) { return { value: +a.value, from: a.from, to: a.to, result: convert(a.value, a.from, a.to) }; } },
+    { name: "about_will", group: "site", icon: "person-badge", description: "Facts about Will Mercer: his work, projects, skills, education, awards and contact details.",
+      args: { topic: arg("string", "what to look up, e.g. QualGent, photography, skills; omit for everything", false) },
+      run: function (a) {
+        var p = (window.Nano && Nano.profile) || {}, q = String(a.topic || "").toLowerCase().split(/\W+/).filter(function (w) { return w.length > 2; });
+        if (!q.length) return p;
+        var hits = {}; Object.keys(p).forEach(function (k) { var blob = JSON.stringify(p[k]).toLowerCase(); if (q.some(function (w) { return blob.indexOf(w) > -1 || k.indexOf(w) > -1; })) hits[k] = p[k]; });
+        return Object.keys(hits).length ? hits : p;
+      } },
+    { name: "visitor_info", group: "site", icon: "person-check", description: "What this site knows about the visitor from their own browser: visit count, favourite page, first visit.",
+      args: {}, run: function () { return window.Nano ? Nano.visitor.summary() : {}; } },
+    { name: "search_chats", group: "app", icon: "search", description: "Search the visitor's saved chats on this device for a word or phrase.",
+      args: { query: arg("string", "words to look for") },
+      run: function (a) {
+        var S = window.GStore, q = String(a.query).toLowerCase(), out = []; if (!S) return [];
+        S.list().forEach(function (e) {
+          var c = S.get(e.id); if (!c) return;
+          var hit = c.messages.filter(function (m) { return m.text && m.text.toLowerCase().indexOf(q) > -1; })[0];
+          if (hit && out.length < 5) { var i = hit.text.toLowerCase().indexOf(q); out.push({ chat: c.title, role: hit.role, snippet: hit.text.slice(Math.max(0, i - 60), i + 120) }); }
+        }); return out.length ? out : "No saved chat mentions “" + a.query + "”.";
+      } },
+    { name: "chat_stats", group: "app", icon: "speedometer2", description: "How much of its context window this chat has used, and how many times it was compacted.",
+      args: {}, run: function (a, ctx) { var c = ctx.chat, u = c.usage || {}; return { title: c.title, messages: c.messages.length, tokens_used: u.used, token_budget: u.eff, context_window: u.win, compactions: c.compactions || 0 }; } },
+    { name: "portfolio_photos", group: "web", net: "southshore.photo", icon: "camera", description: "Recent photos from Will's southshore.photo portfolio (titles and descriptions).",
+      args: { limit: arg("number", "how many, 1 to 8", false) },
+      run: async function (a, ctx) {
+        var meta = document.querySelector('meta[name="photo-api"]'); if (!meta) throw new Error("This page has no portfolio feed.");
+        var n = Math.max(1, Math.min(8, +a.limit || 4)), j = await netFetch("southshore.photo", "portfolio feed (" + n + " photos)", meta.content + "?per_page=" + n, ctx.signal);
+        return (j.data || []).map(function (p) { return { title: p.caption, description: p.alt, category: p.category, url: p.url }; });
+      } },
+    { name: "wikipedia", group: "web", net: "en.wikipedia.org", icon: "globe2", description: "Look a topic up on Wikipedia and get the opening summary.",
+      args: { query: arg("string", "the topic, e.g. Gemini Nano or Hammond, Louisiana") },
+      run: async function (a, ctx) {
+        var s = await netFetch("en.wikipedia.org", "search: " + a.query, "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc(a.query) + "&srlimit=1&format=json&origin=*", ctx.signal);
+        var hit = s.query && s.query.search && s.query.search[0]; if (!hit) return "Wikipedia has nothing for “" + a.query + "”.";
+        var p = await netFetch("en.wikipedia.org", "summary: " + hit.title, "https://en.wikipedia.org/api/rest_v1/page/summary/" + enc(hit.title.replace(/ /g, "_")), ctx.signal);
+        return { title: p.title, summary: String(p.extract || "").slice(0, 900), url: p.content_urls && p.content_urls.desktop && p.content_urls.desktop.page };
+      } },
+    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", description: "Current weather and a 3-day outlook for a place.",
+      args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas") },
+      run: async function (a, ctx) {
+        var g = await netFetch("open-meteo.com", "place: " + a.location, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(String(a.location).split(",")[0]) + "&count=1&language=en&format=json", ctx.signal);
+        var pl = g.results && g.results[0]; if (!pl) return "Couldn't find a place called “" + a.location + "”.";
+        var w = await netFetch("open-meteo.com", "forecast for " + pl.name, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.latitude + "&longitude=" + pl.longitude + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
+        var c = w.current || {}, d = w.daily || {};
+        return { place: [pl.name, pl.admin1, pl.country].filter(Boolean).join(", "), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
+          next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) };
+      } }
+  ];
+  // A few words for the card's status line.
+  var BRIEF = {
+    calculator: function (r) { return String(r.result); }, datetime: function (r) { return r.local; }, convert_units: function (r) { return r.result + " " + r.to; },
+    about_will: function () { return "profile facts"; }, visitor_info: function (r) { return "visit #" + r.visits; },
+    search_chats: function (r) { return Array.isArray(r) ? r.length + (r.length === 1 ? " match" : " matches") : "no matches"; }, chat_stats: function (r) { return r.tokens_used + " / " + r.token_budget + " tokens"; },
+    portfolio_photos: function (r) { return r.length + " photos"; }, wikipedia: function (r) { return typeof r === "string" ? "not found" : r.title; },
+    weather: function (r) { return typeof r === "string" ? "not found" : Math.round(r.now.temperature_f) + "°F, " + r.now.conditions; }
+  };
+  T.tools.forEach(function (t) { t.brief = BRIEF[t.name]; });
+  T.byName = function (n) { return T.tools.filter(function (t) { return t.name === n; })[0] || null; };
+  T.GROUPS = { local: "On this device", site: "This site", app: "This app", web: "Internet" };
+  T.defaults = ["calculator", "datetime", "convert_units", "about_will", "visitor_info", "search_chats", "chat_stats"];   // internet tools are never on by default
+  /** The enabled tools that may actually run right now (an internet tool also needs the global switch). */
+  T.available = function (enabled) {
+    var net = pref("net", false) === true;
+    return T.tools.filter(function (t) { return (enabled || []).indexOf(t.name) > -1 && (t.group !== "web" || net); });
+  };
+  function sig(t) { return t.name + "(" + Object.keys(t.args).map(function (k) { return k + (t.args[k].required ? "" : "?") + ": " + t.args[k].type; }).join(", ") + ")"; }
+
+  function validate(tool, raw) {
+    var a = raw; if (typeof a === "string") { try { a = JSON.parse(a); } catch (e) { throw new Error("Arguments weren't valid JSON."); } }
+    if (!a || typeof a !== "object" || Array.isArray(a)) a = {};
+    var out = {};
+    Object.keys(tool.args).forEach(function (k) {
+      var spec = tool.args[k], v = a[k];
+      if (v === undefined || v === null || v === "") { if (spec.required) throw new Error("Missing “" + k + "”."); return; }
+      if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, 300);
+      out[k] = v;
+    });
+    return out;
+  }
+  T.format = function (calls) {
+    var done = calls.filter(function (c) { return c.st === "ok" || c.st === "err"; }); if (!done.length) return "";
+    return "\n\n[Tool results — gathered for this message. Use them to answer; don't repeat the raw data, and say where internet data came from.]\n" +
+      done.map(function (c, i) { return (i + 1) + ". " + c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n");
+  };
+
+  /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
+  T.route = async function (o) {
+    var tools = T.available(o.enabled).slice(), calls = [], steps = Math.max(1, Math.min(4, o.steps || 3));
+    if (!tools.length) return { calls: calls, aborted: false };
+    var schema = { type: "object", properties: { action: { type: "string", enum: ["call", "done"] }, tool: { type: "string", enum: tools.map(function (t) { return t.name; }) }, args: { type: "string" } }, required: ["action"] };
+    var system = "You are the tool-routing step of an assistant. Decide whether a tool is needed to answer the user's latest message.\n" +
+      "Use a tool only when it clearly helps: exact arithmetic, the current date or time, unit conversion, live facts, or data about this site, the visitor or this chat. " +
+      "If the message can be answered from general knowledge or the conversation, choose \"done\". Never call the same tool twice with the same arguments.\n\nTools:\n" +
+      tools.map(function (t) { return "- " + sig(t) + " — " + t.description; }).join("\n") +
+      "\n\nReply ONLY with JSON. For action \"call\", set \"tool\" and put the arguments as a JSON object written as a string in \"args\", for example {\"action\":\"call\",\"tool\":\"calculator\",\"args\":\"{\\\"expression\\\":\\\"2+2\\\"}\"}. Use {\"action\":\"done\"} when no (more) tools are needed.";
+    var session = null;
+    try {
+      session = await o.create(system);
+      for (var step = 0; step < steps; step++) {
+        var prompt = (o.recent ? "Recent conversation:\n" + o.recent + "\n\n" : "") + "Latest user message: " + o.text + "\n\nTool results so far:\n" + (calls.filter(function (c) { return c.st !== "run"; }).map(function (c) { return c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n") || "(none)") + "\n\nWhat next?";
+        var raw = await session.prompt(prompt, { signal: o.signal, responseConstraint: schema }), d;
+        try { d = JSON.parse(raw); } catch (e) { break; }
+        if (d.action !== "call") break;
+        var tool = tools.filter(function (t) { return t.name === d.tool; })[0]; if (!tool) break;
+        var call = { id: calls.length + 1, name: tool.name, group: tool.group, icon: tool.icon, host: tool.net || null, args: {}, st: "run" };
+        var args; try { args = validate(tool, d.args); } catch (e) { call.args = {}; call.st = "err"; call.error = e.message; calls.push(call); o.onUpdate && o.onUpdate(calls); continue; }
+        call.args = args; var key = tool.name + JSON.stringify(args); if (calls.some(function (c) { return c.key === key; })) break;   // asked the same thing again: stop looping
+        call.key = key; calls.push(call); o.onUpdate && o.onUpdate(calls);
+        var t0 = performance.now();
+        try {
+          var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, 12000); })]);
+          call.result = res; try { call.brief = tool.brief ? tool.brief(res, args) : ""; } catch (e) { call.brief = ""; }
+          call.text = typeof res === "string" ? res : JSON.stringify(res); if (call.text.length > 1400) call.text = call.text.slice(0, 1400) + "…"; call.st = "ok";
+        } catch (e) { if (e && e.name === "AbortError" && o.signal && o.signal.aborted) throw e; call.st = "err"; call.error = (e && e.message) || "failed"; }
+        call.ms = Math.round(performance.now() - t0); o.onUpdate && o.onUpdate(calls);
+      }
+      return { calls: calls, aborted: false };
+    } catch (e) {
+      if (e && e.name === "AbortError") { calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } }); return { calls: calls, aborted: true }; }
+      calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } });
+      return { calls: calls, aborted: false, failed: (e && e.message) || String(e) };    // a failed router never blocks the answer: the chat just answers without tools
+    } finally { try { session && session.destroy(); } catch (e) {} }
+  };
+})();

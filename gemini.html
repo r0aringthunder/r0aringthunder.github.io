@@ -16,9 +16,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/css/site.css?v=20261129160618" rel="stylesheet">
-<link href="/css/nano.css?v=20261129160618" rel="stylesheet">
-<link href="/css/gemini.css?v=20261129160618" rel="stylesheet">
+<link href="/css/site.css?v=20261129161741" rel="stylesheet">
+<link href="/css/nano.css?v=20261129161741" rel="stylesheet">
+<link href="/css/gemini.css?v=20261129161741" rel="stylesheet">
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','340538219001765');fbq('track','PageView');
@@ -75,7 +75,8 @@ fbq('init','340538219001765');fbq('track','PageView');
     <button type="button" role="tab" data-tab="context" class="on"><i class="bi bi-speedometer2"></i><span>Context</span></button>
     <button type="button" role="tab" data-tab="model"><i class="bi bi-cpu"></i><span>Model</span></button>
     <button type="button" role="tab" data-tab="output"><i class="bi bi-braces"></i><span>Output</span></button>
-    <button type="button" role="tab" data-tab="tools"><i class="bi bi-tools"></i><span>Tools</span></button>
+    <button type="button" role="tab" data-tab="agent"><i class="bi bi-tools"></i><span>Agent</span></button>
+    <button type="button" role="tab" data-tab="info"><i class="bi bi-info-circle"></i><span>Info</span></button>
   </div>
 
   <div class="g-pane" data-pane="context">
@@ -130,7 +131,19 @@ fbq('init','340538219001765');fbq('track','PageView');
     <section class="g-card"><h3 class="g-ch">Prefill</h3><div class="g-set"><div class="g-set-h"><label for="s-prefill">Start the reply with</label></div><input type="text" id="s-prefill" placeholder="e.g. ```json"><p class="g-set-d">The model continues from this text (<code>prefix: true</code>).</p></div></section>
   </div>
 
-  <div class="g-pane" data-pane="tools" hidden>
+  <div class="g-pane" data-pane="agent" hidden>
+    <section class="g-card"><h3 class="g-ch">Agent</h3>
+      <label class="g-switch"><input type="checkbox" id="s-tools-on"><span class="g-knob"></span><span class="g-sw-t"><b>Use tools in this chat</b><small>Before answering, the model can calculate, look things up or check this site, then answer with the results</small></span></label>
+      <div class="g-set"><div class="g-set-h"><label for="s-tools-steps">Most tool calls per message</label><span class="g-pill" id="s-tools-steps-v"></span></div><input type="range" id="s-tools-steps" min="1" max="4" step="1"></div>
+      <p class="g-set-d">Chrome has no built-in tool calling yet, so this page runs the loop itself: a short helper session picks tools as structured JSON, the page runs them, and the chat answers with the results. A small model sometimes picks the wrong tool — each call is shown above the answer so you can see what happened.</p></section>
+    <section class="g-card" id="s-tools-list"></section>
+    <section class="g-card"><h3 class="g-ch">Internet</h3>
+      <label class="g-switch"><input type="checkbox" id="s-net"><span class="g-knob"></span><span class="g-sw-t"><b>Allow internet tools</b><small>Off by default. The model itself never goes online</small></span></label>
+      <p class="g-set-d">With this on, a tool may send <em>its own query</em> (a place name, a search term) to the site shown on the tool. Your messages and chats never leave this device. Every request is listed here.</p>
+      <ul id="s-netlog" class="g-netlog"></ul><button class="g-link" id="g-netclear" type="button">clear log</button></section>
+  </div>
+
+  <div class="g-pane" data-pane="info" hidden>
     <section class="g-card"><h3 class="g-ch">Diagnostics</h3><ul id="g-diag" class="g-diag"></ul><button class="btn btn-sm g-wide" id="g-recheck" type="button"><i class="bi bi-arrow-repeat"></i> Re-check</button></section>
     <section class="g-card"><h3 class="g-ch">Embed this chat</h3><p class="g-set-d" style="margin-top:0">Drop it into any page. <code>?embed=1</code> hides the site chrome; <code>persona</code>, <code>q</code>, <code>send=1</code> and <code>chat=new</code> also work.</p><div class="g-code-sm" id="s-share"></div><button class="btn btn-sm g-wide" id="g-copy-share" type="button"><i class="bi bi-clipboard"></i> Copy embed code</button></section>
     <section class="g-card"><h3 class="g-ch">Add AI to any page</h3><p class="g-set-d" style="margin-top:0">Load <code>/js/nano.js</code> and <code>/css/nano.css</code>, then add an attribute. Without a local model the page stays exactly as it was.</p>
@@ -147,11 +160,11 @@ document.addEventListener("wdm:lightbox", …)   describe a photo</div></section
   <span>© 2026 Will Mercer · Hammond, LA · made with 💖 by VII</span>
   <span><a href="https://status.wdmvii.com" target="_blank" rel="noopener">status</a> · <a href="https://blog.wdmvii.com" target="_blank" rel="noopener">blog</a> · <a href="https://github.com/r0aringthunder" target="_blank" rel="noopener">github</a> · press <kbd>/</kbd> to search</span>
 </div></footer>
-<script src="/js/site.js?v=20261129160618"></script>
-<script src="/js/gallery.js?v=20261129160618" defer></script>
-<script src="/js/posthog.js?v=20261129160618"></script>
-<script src="/js/gemini-md.js?v=20261129160618" defer></script>
-<script src="/js/nano.js?v=20261129160618" defer></script>
-<script src="/js/gemini-store.js?v=20261129160618"></script><script src="/js/nano-media.js?v=20261129160618" defer></script><script src="/js/gemini.js?v=20261129160618" defer></script>
+<script src="/js/site.js?v=20261129161741"></script>
+<script src="/js/gallery.js?v=20261129161741" defer></script>
+<script src="/js/posthog.js?v=20261129161741"></script>
+<script src="/js/gemini-md.js?v=20261129161741" defer></script>
+<script src="/js/nano.js?v=20261129161741" defer></script>
+<script src="/js/gemini-store.js?v=20261129161741"></script><script src="/js/nano-media.js?v=20261129161741" defer></script><script src="/js/nano-tools.js?v=20261129161741" defer></script><script src="/js/gemini.js?v=20261129161741" defer></script>
 </body>
 </html>
