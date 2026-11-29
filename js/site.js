@@ -10,7 +10,7 @@
     ["Photography", "/photography", "camera"], ["Team", "/team", "people"], ["Contact", "/contact", "calendar-event"], ["Gemini Nano demo", "/gemini", "stars"]
   ];
   var LINKS = [
-    ["northshore.photo", "https://northshore.photo", "camera"], ["QualGent.ai", "https://qualgent.ai", "phone"],
+    ["southshore.photo", "https://southshore.photo", "camera"], ["QualGent.ai", "https://qualgent.ai", "phone"],
     ["GitHub", "https://github.com/r0aringthunder", "github"], ["LinkedIn", "https://www.linkedin.com/in/will-mercer-2aa55015b/", "linkedin"],
     ["Blog", "https://blog.wdmvii.com", "journal-text"], ["Status page", "https://status.wdmvii.com", "activity"]
   ];
@@ -63,7 +63,7 @@
       lb.innerHTML = '<button class="ibtn lb-x" aria-label="Close"><i class="bi bi-x-lg"></i></button><div class="lb-in"><img alt=""><div class="lb-meta"></div></div>';
       document.body.appendChild(lb); lb.addEventListener("click", function (e) { if (e.target === lb || $(".lb-x", lb).contains(e.target)) lb.classList.remove("open"); });
     }
-    var img = $("img", lb), meta = $(".lb-meta", lb), src = btn.dataset.src, file = src.split("/").pop();
+    var img = $("img", lb), meta = $(".lb-meta", lb), src = btn.dataset.src, file = btn.dataset.file || src.split("?")[0].split("/").pop();
     img.src = src; img.alt = btn.dataset.title;
     function fill() {
       var w = img.naturalWidth, h = img.naturalHeight, g = (function f(a, b) { return b ? f(b, a % b) : a; })(w, h);
@@ -100,7 +100,7 @@
     var tb = $("#theme-btn"); if (tb) tb.addEventListener("click", toggleTheme);
     var mb = $("#menu-btn"), ln = $("#links"); if (mb) mb.addEventListener("click", function () { mb.setAttribute("aria-expanded", ln.classList.toggle("open")); });
     $$("[data-pal]").forEach(function (b) { b.addEventListener("click", open); });
-    $$(".fr[data-src]").forEach(function (b) { b.addEventListener("click", function () { lightbox(b); }); });
+    document.addEventListener("click", function (e) { var b = e.target.closest && e.target.closest(".fr[data-src]"); if (b) lightbox(b); });
     $$(".spot").forEach(function (c) { c.addEventListener("pointermove", function (e) { var r = c.getBoundingClientRect(); c.style.setProperty("--mx", e.clientX - r.left + "px"); c.style.setProperty("--my", e.clientY - r.top + "px"); }); });
     document.addEventListener("keydown", function (e) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); pal && pal.classList.contains("open") ? close() : open(); }
