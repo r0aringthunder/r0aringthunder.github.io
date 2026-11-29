@@ -17,7 +17,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
 <link href="/css/site.css" rel="stylesheet">
-<link href="https://cdnjs.cloudflare.com/ajax/libs/prism/1.25.0/themes/prism.css" rel="stylesheet">
+<link href="/css/gemini.css" rel="stylesheet">
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','340538219001765');fbq('track','PageView');
@@ -36,12 +36,27 @@ fbq('init','340538219001765');fbq('track','PageView');
 </div></header>
 <main>
 
-<div class="wrap page-head"><span class="tag"><i class="bi bi-stars"></i> preview · AI</span><h1 style="margin-top:14px">gemini nano</h1><p>An on-device model running in your browser — nothing leaves your machine. Needs Chrome Canary with the Prompt API enabled (see <a href="/projects">projects</a>).</p></div>
-<section class="section" style="border:0;padding-top:16px"><div class="wrap" style="max-width:760px">
-<div class="gemini-nano-error-catch card chat" id="chat-container"></div>
-<textarea class="gemini-nano-error-catch field" id="ask-question" rows="3" placeholder="Ask Gemini anything…  (Shift+Enter to send)" aria-label="Talk with Gemini"></textarea>
-<button id="ask-button" class="gemini-nano-error-catch btn btn-p" style="margin-top:12px">ask gemini</button>
-<div id="gemini-error" class="data-error"></div><div id="how-to" class="help-container" data-help="false"></div>
+<div class="wrap page-head"><span class="tag" id="g-badge"><i class="dot"></i> checking your browser…</span><h1 style="margin-top:14px">gemini nano</h1><p>Chat with the model built into Chrome. It runs on your device through the <a href="https://developer.chrome.com/docs/ai/prompt-api" target="_blank" rel="noopener">Prompt API</a> — nothing you type is sent anywhere.</p></div>
+<section class="section" style="border:0;padding-top:8px"><div class="wrap g-shell">
+<aside class="g-side">
+  <div class="card pad"><h2 class="g-h">persona</h2><div id="g-personas" role="radiogroup" aria-label="Persona"></div></div>
+  <div class="card pad"><h2 class="g-h">context</h2><div class="g-meter"><i id="g-meter-bar"></i></div><div class="mono muted" id="g-meter-txt">—</div><button class="btn btn-sm" id="g-new" type="button"><i class="bi bi-arrow-repeat"></i> new chat</button></div>
+  <div class="card pad"><h2 class="g-h">diagnostics</h2><ul id="g-diag" class="g-diag"></ul></div>
+</aside>
+<div class="g-main card">
+  <div id="g-gate"><div class="g-state"><div class="g-spin"></div><h2>Checking your browser…</h2><noscript><p class="muted">This page needs JavaScript.</p></noscript></div></div>
+  <div class="g-log" id="g-log" role="log" aria-live="polite" hidden></div>
+  <form class="g-form" id="g-form" hidden>
+    <div class="g-atts" id="g-atts" hidden></div>
+    <div class="g-row">
+      <button type="button" class="ibtn" id="g-attach" hidden aria-label="Attach an image"><i class="bi bi-image"></i></button><input type="file" id="g-file" accept="image/*" multiple hidden>
+      <textarea id="g-input" rows="1" placeholder="Ask anything…" aria-label="Message"></textarea>
+      <button class="btn btn-p" id="g-send" type="submit" aria-label="Send"><i class="bi bi-arrow-up"></i></button>
+    </div>
+    <div class="g-hint mono muted">↵ send · shift+↵ newline · esc stop · runs locally</div>
+  </form>
+  <div class="g-toast" id="g-toast" role="status"></div>
+</div>
 </div></section>
 
 </main>
@@ -52,6 +67,6 @@ fbq('init','340538219001765');fbq('track','PageView');
 <script src="/js/site.js"></script>
 <script src="/js/gallery.js" defer></script>
 <script src="/js/posthog.js"></script>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/prism/1.25.0/prism.js"></script><script src="/js/gemini.js" defer></script>
+<script src="/js/gemini.js" defer></script>
 </body>
 </html>
