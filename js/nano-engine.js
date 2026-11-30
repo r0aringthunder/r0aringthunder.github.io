@@ -95,6 +95,7 @@
     if (W.loaded[kind] === key) return { model: model, plan: plan };
     var cached = await HF.isCached(id);
     if (!cached) HF.persist();   // before the first byte: a half-kept model is worse than none
+    if (!cached && !(await HF.probe(true))) throw dom("NetworkError", "You’re offline — " + model.name + " hasn’t been downloaded to this device yet, so it needs a connection once. Downloaded models work with no connection at all.");
     if (!cached) log("huggingface.co", "downloading " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") — saved in your browser");
     if (HF.device.mobile || (HF.device.memoryGB && HF.device.memoryGB <= 4)) {   // one model in memory at a time on small devices
       Object.keys(W.loaded).forEach(function (k) { if (k !== kind && W.loaded[k]) { try { call({ type: "unload", kind: k }); } catch (e) {} delete W.loaded[k]; } });

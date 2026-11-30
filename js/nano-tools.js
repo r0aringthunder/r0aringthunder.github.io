@@ -25,7 +25,7 @@
   function logNet(host, what) { T.netlog.unshift({ t: Date.now(), host: host, what: what }); T.netlog.length = Math.min(T.netlog.length, 30); netListeners.forEach(function (f) { try { f(); } catch (e) {} }); }
   async function netFetch(host, what, url, signal) {
     if (pref("net", true) !== true) throw new Error("Internet tools are turned off (Agent → Internet).");
-    if (navigator.onLine === false) throw new Error("You’re offline — " + host + " can’t be reached. Everything else still works.");
+    if (navigator.onLine === false || (window.HFModels && HFModels.isOffline())) throw new Error("You’re offline — " + host + " can’t be reached. Everything else still works.");
     logNet(host, what);
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
     if (signal) signal.addEventListener("abort", function () { ctl.abort(); });

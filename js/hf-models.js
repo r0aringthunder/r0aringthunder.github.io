@@ -110,6 +110,26 @@
     catch (e) { return false; }
   };
 
+  /* ---------- the connection: is there really a network right now? ----------
+     `navigator.onLine` only knows whether a network interface is up: it says "online" behind a dead Wi-Fi or a captive portal. So it can
+     only prove we are offline; to prove we are online a tiny HEAD request is made. Non-GET requests are never handled by the service worker,
+     so this one always goes to the real network and cannot be answered from the offline copy. */
+  M.net = { online: navigator.onLine !== false, at: 0 };
+  function netSet(v) { if (M.net.online === v) return; M.net.online = v; try { window.dispatchEvent(new CustomEvent("nano:net", { detail: { online: v } })); } catch (e) {} }
+  /** Resolves true if the network can be reached now. Cached for a few seconds unless `force`. */
+  M.probe = async function (force) {
+    if (navigator.onLine === false) { M.net.at = Date.now(); netSet(false); return false; }
+    if (!force && Date.now() - M.net.at < 8000) return M.net.online;
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 4000), ok = false;
+    try { await fetch("/manifest.webmanifest?_p=" + Date.now(), { method: "HEAD", cache: "no-store", signal: ctl.signal }); ok = true; } catch (e) { ok = false; }
+    clearTimeout(t); M.net.at = Date.now(); netSet(ok); return ok;
+  };
+  M.isOffline = function () { return !M.net.online; };
+  window.addEventListener("offline", function () { M.net.at = Date.now(); netSet(false); });
+  window.addEventListener("online", function () { M.probe(true); });
+  setInterval(function () { if (document.visibilityState === "visible") M.probe(true); }, 20000);   // catches a dead connection the browser doesn't notice, and notices when it comes back
+  M.probe(true);
+
   /* ---------- offline: is everything needed to start with no network on this device? ---------- */
   M.SHELL = "wdm-shell-v3"; M.VENDOR = "wdm-vendor-v1";   // the service worker's caches (sw.js)
   var WARM = "gnano:engine-warm";

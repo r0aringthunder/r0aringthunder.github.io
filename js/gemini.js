@@ -361,7 +361,7 @@
     if (chat.langOut !== "en" || chat.langIn !== "en") chips.push('<span class="tag">' + esc(chat.langIn) + " → " + esc(chat.langOut) + "</span>");
     chips.push('<span class="tag' + (pct >= chat.settings.compactAt ? " hot" : "") + '"><i class="bi bi-speedometer2"></i> ' + (eff ? fmt(u.used) + "/" + fmt(eff) : "—") + "</span>");
     if (chat.compactions) chips.push('<span class="tag"><i class="bi bi-archive"></i> ' + chat.compactions + "×</span>");
-    if (toolsOn(chat)) { var av = NanoTools.available(chat.settings.tools.enabled); chips.push('<span class="tag"><i class="bi bi-tools"></i> ' + av.length + " tool" + (av.length === 1 ? "" : "s") + "</span>"); if (av.some(function (t) { return t.group === "web"; })) chips.push('<span class="tag hot" title="Internet tools are on: only a tool\'s own query leaves this device"><i class="bi bi-globe2"></i> internet</span>'); }
+    if (toolsOn(chat)) { var av = NanoTools.available(chat.settings.tools.enabled); chips.push('<span class="tag"><i class="bi bi-tools"></i> ' + av.length + " tool" + (av.length === 1 ? "" : "s") + "</span>"); if (av.some(function (t) { return t.group === "web"; })) chips.push(HFM && HFM.isOffline() ? '<span class="tag" title="No connection: internet tools are paused, everything else still works"><i class="bi bi-wifi-off"></i> offline</span>' : '<span class="tag hot" title="Internet tools are on: only a tool\'s own query leaves this device"><i class="bi bi-globe2"></i> internet</span>'); }
     if (chat.settings.constraint.mode !== "none") chips.push('<span class="tag"><i class="bi bi-braces"></i> ' + chat.settings.constraint.mode + "</span>");
     ui.chips.innerHTML = chips.join(""); drawModelBtn();
   }
@@ -740,22 +740,40 @@
     var act = busy ? '<button type="button" class="g-pill-btn" data-act="cancel">Cancel</button>'
       : block ? '<span class="g-pill-btn dis">Too large</span>'
       : have ? (sel ? '<span class="g-pill-btn on"><i class="bi bi-check2"></i> In use</span>' : '<button type="button" class="g-pill-btn" data-act="use">Use</button>')
-      : '<button type="button" class="g-pill-btn pri" data-act="get"><i class="bi bi-download"></i> ' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "Get") + "</button>";
-    return '<div class="g-r' + (sel ? " on" : "") + (block ? " block" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(m.name) + "</b>" + (rec ? '<u class="rec">recommended</u>' : "") + (have ? '<u class="ok">saved</u>' : "") + "</div><small>" + esc(block || fit.level === "warn" ? fit.why : m.blurb) + '</small><div class="g-r-meta"><span>' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "size unknown") + "</span><span>" + (plan.device === "webgpu" ? "GPU" : "CPU") + "</span>" + (have && !sel && !busy ? '<button type="button" class="g-link" data-act="del">remove</button>' : "") + "</div>" +
+      : '<button type="button" class="g-pill-btn pri" data-act="get"' + (HFM.isOffline() ? ' disabled title="Needs a connection"' : "") + '><i class="bi bi-download"></i> ' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "Get") + "</button>";
+    return '<div class="g-r' + (sel ? " on" : "") + (block ? " block" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(m.name) + "</b>" + (rec ? '<u class="pick">recommended</u>' : "") + (have ? '<u class="ok">saved</u>' : "") + "</div><small>" + esc(block || fit.level === "warn" ? fit.why : m.blurb) + '</small><div class="g-r-meta"><span>' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "size unknown") + "</span><span>" + (plan.device === "webgpu" ? "GPU" : "CPU") + "</span>" + (have && !sel && !busy ? '<button type="button" class="g-link" data-act="del">remove</button>' : "") + "</div>" +
       '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + '</div><div class="g-r-act">' + act + "</div></div>";
   }
   function dlText() { var p = sheet.dl; if (!p) return ""; return p.total ? Math.round(p.pct * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total) : "Starting…"; }
-  /** What it takes to start with no connection, as a checklist: the app, the model and its runtime, and the browser's promise to keep them. */
+  /** What it takes to start with no connection, as a checklist: the app, the model and its runtime, and the browser's promise to keep them.
+      It redraws itself in place (see drawOffline) so saving never re-renders the whole sheet under the reader's finger. */
   function offlineCard(o, info, conf) {
-    var hf = info.engine === "hf", mid = hf && conf.llm, rows = [
-      ["App, icons and fonts", o.app && o.fonts, o.sw ? "saved on this device" : "reload once so it can be saved"],
+    var hf = info.engine === "hf", mid = hf && conf.llm, busy = !!(S.off && S.off.busy), cold = HFM.isOffline(), rows = [
+      ["App, icons and fonts", o.app && o.fonts, o.sw ? "not saved yet" : "reload once so it can be saved"],
       hf ? ["Model files", !!o.models[mid], "download the model below"] : ["Model", true, "built into Chrome"],
-      hf ? ["Model runtime", o.engine, o.sw ? "saved after the model starts once online" : "reload once, then start the model online"] : null,
+      hf ? ["Model runtime", o.engine, o.sw ? "reload once while online" : "reload once, then start the model online"] : null,
       ["Kept by the browser", o.persisted, "it may clear things when space is low"]
-    ].filter(Boolean), ready = rows.every(function (r) { return r[1]; }), cold = !!(navigator.onLine === false);
-    return '<div class="g-off ' + (ready ? "ok" : "warn") + '"><div class="g-off-h"><i class="bi bi-' + (cold ? "wifi-off" : ready ? "check2-circle" : "cloud-arrow-down") + '"></i><div><b>' + (ready ? "Works offline" : "Not ready for offline yet") + "</b><small>" + (cold ? "You’re offline right now" : ready ? "Everything is saved on this device" : "Save everything once, then no connection is needed") + "</small></div>" +
-      (ready ? "" : '<button type="button" class="btn btn-sm" id="s-off"' + (cold ? " disabled" : "") + '><i class="bi bi-download"></i> Make available offline</button>') + "</div>" +
+    ].filter(Boolean), ready = rows.every(function (r) { return r[1]; });
+    var icon = busy ? '<span class="g-mini-spin"></span>' : '<i class="bi bi-' + (cold ? "wifi-off" : ready ? "check2-circle" : "cloud-arrow-down") + '"></i>';
+    var sub = busy ? esc(S.off.step || "Saving…") : cold ? (ready ? "Works offline — and you’re offline right now" : "You’re offline — connect to save things for offline use") : ready ? "Everything is saved on this device" : "Save everything once, then no connection is needed";
+    var btn = ready ? "" : '<button type="button" class="btn btn-sm" id="s-off"' + (cold || busy ? " disabled" : "") + ' title="' + (cold ? "Needs a connection" : "") + '"><i class="bi bi-download"></i> ' + (busy ? "Saving…" : "Make available offline") + "</button>";
+    return '<div class="g-off ' + (busy ? "busy " : "") + (ready ? "ok" : "warn") + '" id="g-off"><div class="g-off-h">' + icon + "<div><b>" + (ready ? "Works offline" : "Not ready for offline yet") + "</b><small>" + sub + "</small></div>" + btn + "</div>" + (busy ? '<div class="g-off-bar"><i></i></div>' : "") +
       '<ul class="g-off-l">' + rows.map(function (r) { return '<li class="' + (r[1] ? "y" : "n") + '"><i class="bi bi-' + (r[1] ? "check-lg" : "dash-lg") + '"></i><span>' + r[0] + "</span><em>" + (r[1] ? "ready" : r[2]) + "</em></li>"; }).join("") + "</ul></div>";
+  }
+  async function drawOffline() {
+    var el = $("#g-off"); if (!el || !HFM || !eng) return; var o = await HFM.offline(), t = document.createElement("div"); el = $("#g-off"); if (!el) return;
+    t.innerHTML = offlineCard(o, S.engine || {}, eng.hfConf()); el.replaceWith(t.firstChild); wireOffline();
+  }
+  function wireOffline() { var b = $("#s-off"); if (b) b.addEventListener("click", makeOffline); }
+  /** Saves the app, fonts and the model runtime for offline use, one visible step at a time, only when there is really a connection. */
+  async function makeOffline() {
+    if (S.off && S.off.busy) return;
+    if (!(await HFM.probe(true))) { toast("You’re offline — connect to the internet first."); drawOffline(); return; }
+    S.off = { busy: true, step: "Asking the browser to keep your data…" }; drawOffline();
+    var kept = await HFM.persist(); S.off.step = "Saving the app, fonts and icons…"; drawOffline();
+    var hf = S.engine && S.engine.engine === "hf", r = await Promise.race([HFM.precache(hf), new Promise(function (res) { setTimeout(function () { res(null); }, 60000); })]);
+    S.off = { busy: false }; var o = await HFM.offline(); await drawOffline();
+    toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : o.app && (!hf || o.engine) && kept ? "Saved. This now works with no connection." : o.app && hf && !o.engine ? "App saved. Reload this page once while online to finish the model runtime." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it.");
   }
   async function renderEngine() {
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
@@ -781,14 +799,11 @@
     $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { if (b.dataset.mode === mode) return; eng.setPref("engine", b.dataset.mode); S.autoDl = b.dataset.mode !== "chrome"; switchEngine().then(renderEngine); renderEngine(); }); });
     $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine().then(renderEngine); });
     $("#s-hf-add").addEventListener("click", function () {
+      if (HFM.isOffline()) { toast("You’re offline — a new model has to be downloaded, so it needs a connection."); return; }
       var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; }
       var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs }); renderEngine();
     });
-    var ob = $("#s-off"); if (ob) ob.addEventListener("click", async function () {
-      ob.disabled = true; ob.innerHTML = '<span class="g-mini-spin"></span> Preparing…';
-      var kept = await HFM.persist(), r = await HFM.precache(info.engine === "hf");
-      toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it."); renderEngine();
-    });
+    wireOffline();
     var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
     $$(".g-r", box).forEach(function (row) {
       var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id), go = function (a) { var b = $("[data-act=" + a + "]", row); if (b) b.click(); };
@@ -801,6 +816,7 @@
   }
   /** One tap: choose the model, and fetch it first if it isn't on this device yet. */
   async function selectModel(id, kind) {
+    if (!(await HFM.isCached(id)) && !(await HFM.probe(true))) { toast("You’re offline — that model isn’t on this device yet. Connect once to download it."); renderEngine(); return; }
     var m = HFM.byId(id), p = {}; p[kind] = id; eng.setHfConf(p);
     if (kind === "llm") { eng.setPref("engine", "hf"); S.autoDl = true; S.closeOnReady = true; await switchEngine(); renderEngine(); return; }
     if (await HFM.isCached(id)) { renderEngine(); return; }
@@ -1101,7 +1117,8 @@
           '<button class="btn btn-p" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "Resume " : "Download ") + esc(what) + " · " + size + "</button>" +
           (hfe ? '<a href="#" data-open-model class="g-blink">Choose a different model</a>' : "") + "<small>" + (mob ? "Use Wi‑Fi and keep this screen open while it downloads." : "Keep this tab open while it downloads.") + "</small></div>"
         : '<i class="bi bi-cloud-arrow-down"></i><div><b>Get ' + esc(what) + '</b><span class="g-bsub">' + size + ' one-time download</span><a href="#" data-open-model class="g-blink">Choose a different model</a></div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> Download</button>');
-      $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
+      var dlb = $("#g-dl"); dlb.addEventListener("click", async function () { if (!(await HFModels.probe(true))) { toast("You’re offline — connect to download the model. Once it’s saved it works with no connection."); init(true); return; } await startModel(); boot2(); });
+      if (HFModels.isOffline()) { dlb.disabled = true; dlb.title = "Needs a connection"; dlb.insertAdjacentHTML("afterend", '<small class="g-offnote"><i class="bi bi-wifi-off"></i> You’re offline. Connect once to download the model; after that it works with no connection.</small>'); }
       if (S.autoDl) { S.autoDl = false; $("#g-dl").click(); }
       var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); openModelMenu(); });
     } else {
@@ -1110,6 +1127,13 @@
       $("#g-again").addEventListener("click", function () { init(true); });
     }
   }
+  /** The connection came or went (js/hf-models.js watches it): say so, pause what needs it, and bring it back when it returns. */
+  document.body.classList.toggle("g-offline", !!(window.HFModels && HFModels.isOffline()));
+  window.addEventListener("nano:net", function (e) {
+    var on = !!e.detail.online; document.body.classList.toggle("g-offline", !on);
+    toast(on ? "Back online." : "You’re offline. Saved chats and downloaded models still work."); if (S.chat) drawMeters();
+    drawOffline(); if (sheet.open) renderEngine(); if (on && $("#g-dl") && !S.ready) init(true);
+  });
   var booted2 = false;
   function boot2() { if (booted2) return; booted2 = true; lock(false); applyQuery(); }
   function applyQuery() {
