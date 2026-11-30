@@ -365,7 +365,9 @@
     if (/\b(context (window|usage|left)|how (full|many tokens)|tokens? (used|left))\b/.test(l)) add("chat_stats", {});
     var wq = null, w = /\bwikipedia\b/.test(l), ask = t.replace(/^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:use|check|search|ask|look (?:it )?up on|via)\s+wikipedia\s+(?:to|and|for|about)?\s*/i, "").replace(/\s+(?:on|from|using|in)\s+wikipedia\b.*$/i, "").replace(/\s+wikipedia\b/i, "");
     if ((m = ask.match(/^(?:tell me (?:more )?about|what do you know about|look up|lookup|search(?: for)?|learn about|info(?:rmation)? (?:on|about)|explain|describe|who (?:is|was|are|were)|what (?:is|was|are|were)|give me (?:a )?(?:summary|overview) of)\s+(?:an?\s+|the\s+)?(.{2,80}?)[?.!\s]*$/i)) || (w && (m = ask.match(/^(.{2,80}?)[?.!\s]*$/)))) wq = m[1];
-    if (wq && !/\b(you|your|yourself|i|my|me|we|us|will|mercer|this (chat|site|page|conversation)|today|time|date|weather)\b/i.test(wq) && (w || !out.length)) add("wikipedia", { query: wq });
+    // "describe this image", "explain that", "what is it" are about what the visitor attached or just said, never a Wikipedia topic
+    var deictic = /^(?:this|that|these|those|it|them|the)\b|\b(?:image|images|picture|pictures|photo|photos|screenshot|attachment|file|audio|clip|recording)\b$/i.test(String(wq || "").trim());
+    if (wq && !deictic && !(o && (o.images || o.files || o.audio) && !w) && !/\b(you|your|yourself|i|my|me|we|us|will|mercer|this (chat|site|page|conversation)|today|time|date|weather)\b/i.test(wq) && (w || !out.length)) add("wikipedia", { query: wq });
     T.heuristics.forEach(function (h) { try { h(t, l, names, add, out, o || {}); } catch (e) {} });
     return out;
   };
