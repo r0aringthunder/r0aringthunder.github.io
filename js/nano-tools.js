@@ -290,6 +290,28 @@
     return out;
   };
 
+
+  /** For open models: a plain, correct answer built straight from tool results, so no slow (and unreliable) second model pass is needed.
+      Returns "" when any call needs the model to interpret it (site facts, chats…), and the chat then answers as usual. */
+  var f1 = function (n) { return String(Math.round(n * 100) / 100); };
+  var DIRECT = {
+    calculator: function (r) { return "**" + r.expression + " = " + r.result + "**"; },
+    datetime: function (r) { return "It’s **" + r.local + "** (" + String(r.timezone).replace(/_/g, " ") + ")."; },
+    convert_units: function (r) { return "**" + r.value + " " + r.from + " = " + f1(r.result) + " " + r.to + "**"; },
+    weather: function (r) {
+      if (typeof r === "string") return r; var n = r.now, out = "**" + r.place + "** right now: **" + Math.round(n.temperature_f) + "°F**, " + String(n.conditions).toLowerCase() + " (feels like " + Math.round(n.feels_like_f) + "°F), wind " + Math.round(n.wind_mph) + " mph.";
+      var nx = (r.next_days || []).slice(0, 3).map(function (x) { return new Date(x.date + "T12:00").toLocaleDateString("en-US", { weekday: "short" }) + " " + Math.round(x.high_f) + "°/" + Math.round(x.low_f) + "°" + (x.rain_chance_pct ? " · " + x.rain_chance_pct + "% rain" : ""); });
+      return out + (nx.length ? "\n\n" + nx.join("  ·  ") : "") + "\n\n*Source: Open-Meteo*";
+    },
+    wikipedia: function (r) { return typeof r === "string" ? r : "**" + r.title + "**\n\n" + r.summary + (r.url ? "\n\n*Source: [Wikipedia](" + r.url + ")*" : ""); },
+    portfolio_photos: function (r) { return Array.isArray(r) && r.length ? "Recent photos from Will’s portfolio:\n\n" + r.map(function (p) { return "- **" + (p.title || "Photo") + "**" + (p.description ? " — " + p.description : ""); }).join("\n") + "\n\n*Source: southshore.photo*" : "I couldn’t find any photos right now."; }
+  };
+  T.direct = function (calls) {
+    var ok = (calls || []).filter(function (c) { return c.st === "ok"; }); if (!ok.length || ok.length !== calls.length) return "";
+    var parts = []; for (var i = 0; i < ok.length; i++) { var fn = DIRECT[ok[i].name]; if (!fn) return ""; try { parts.push(fn(ok[i].result)); } catch (e) { return ""; } }
+    return parts.join("\n\n");
+  };
+
   /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
   T.route = async function (o) {
     var tools = T.available(o.enabled).slice(), calls = [], steps = Math.max(1, Math.min(4, o.steps || 3));
@@ -330,7 +352,7 @@
         call.ms = Math.round(performance.now() - t0); o.onUpdate && o.onUpdate(calls);
         if (call.st === "ask") break;                                   // nothing more can be done until the visitor answers
       }
-      return { calls: calls, aborted: false };
+      return { calls: calls, aborted: false, direct: o.direct ? T.direct(calls) : "" };
     } catch (e) {
       if (e && e.name === "AbortError") { calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } }); return { calls: calls, aborted: true }; }
       calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } });

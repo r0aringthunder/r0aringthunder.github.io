@@ -418,15 +418,15 @@
 
       // Tools: a short router session decides whether any tool would help, we run them here, and the chat session
       // (below) then answers with the results in front of it. See js/nano-tools.js.
-      var calls = [], skipModel = false, toolNote = "";
+      var calls = [], skipModel = false, toolNote = "", directText = "";
       if (toolsOn(chat)) {
         abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
         var routed = await NanoTools.route({
-          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, noLLM: !(S.engine && S.engine.engine === "chrome"),
+          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, noLLM: !(S.engine && S.engine.engine === "chrome"), direct: !(S.engine && S.engine.engine === "chrome"),
           create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
           onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); toBottom(); }   // cards add height: keep following them (unless the reader scrolled away)
         });
-        calls = routed.calls; skipModel = routed.aborted; if (routed.failed) toast("Tools were skipped: " + routed.failed);
+        calls = routed.calls; skipModel = routed.aborted; directText = routed.direct || ""; if (routed.failed) toast("Tools were skipped: " + routed.failed);
         toolNote = NanoTools.format(calls); um.tools = persistCalls(calls);
         if (!calls.length) abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>'; else abody.insertAdjacentHTML("beforeend", '<span class="g-typing"><i></i><i></i><i></i></span>');   // the answer is still on its way
         toBottom();
@@ -438,13 +438,14 @@
       // A small model sometimes starts repeating the tool block it was handed; whatever follows that point is dropped.
       function clean(t) { return calls.length && window.NanoTools ? NanoTools.stripEcho(t) : t; }
       function paint() {
-        raf = 0; var now = performance.now(); if (now - lastPaint < 60) { raf = requestAnimationFrame(paint); return; }   // ~16 repaints a second is plenty, and keeps selection and scrolling calm
+        raf = 0; var now = performance.now(); if (now - lastPaint < (HFModels.device.mobile ? 140 : 60)) { raf = requestAnimationFrame(paint); return; }   // ~16 repaints a second is plenty, and keeps selection and scrolling calm
         lastPaint = now; var sc = snapScroll(abody), op = $$("details.g-raw", abody).map(function (d) { return d.open; });   // re-rendering rebuilds code blocks and tool cards: keep their scroll and open state
         fillBody(abody, { role: "assistant", text: (prefill || "") + clean(acc), tools: calls }, false); applyScroll(abody, sc); $$("details.g-raw", abody).forEach(function (d, i) { if (op[i] !== undefined) d.open = op[i]; });
         if (pref("autoscroll", true)) toBottom(); else jumpBtn();
       }
       try {
         if (skipModel) stopped = true;
+        else if (directText) acc = directText;
         else if (st.stream) {
           var stream = session.promptStreaming(payload, po);
           await eachChunk(stream, function (chunk) {
@@ -1018,8 +1019,8 @@
       setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
       var hfe = S.engine && S.engine.engine === "hf", mob = HFModels.device.mobile;
       banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div>' + (hfe
-        ? "<b>Download " + esc(S.engine.model) + "</b><br>An open model that runs entirely in this browser" + (mob ? " — it works on phones" : "") + ". One-time download of about " + HFModels.fmtBytes(S.engine.size) + " from huggingface.co, saved in your browser, then it works offline. " + (mob ? "Use Wi‑Fi if you can. " : "") + 'Pick another model in the <a href="#" data-open-model>model switcher</a>.'
-        : "<b>Download Gemini Nano</b><br>Chrome keeps one copy on your device, shared between sites. It’s a one-time download (several GB), then works offline. Use an unmetered connection.") + '</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "resume" : "download") + "</button>");
+        ? "<b>Get " + esc(S.engine.model) + "</b><span class=\"g-bsub\">" + HFModels.fmtBytes(S.engine.size) + " one-time download · saved on this device · works offline" + (mob ? " · use Wi‑Fi" : "") + '</span><a href="#" data-open-model class="g-blink">Choose a different model</a>'
+        : "<b>Download Gemini Nano</b><span class=\"g-bsub\">Chrome keeps one copy on your device, shared between sites. A one-time download of several GB, then it works offline. Use an unmetered connection.</span>") + '</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "Resume" : "Download") + "</button>");
       $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
       if (S.autoDl) { S.autoDl = false; $("#g-dl").click(); }
       var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); openModelMenu(); });

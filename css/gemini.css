@@ -303,3 +303,16 @@ body.g-sheet-on { overflow: hidden; }
 }
 @keyframes gslide { from { transform: translateY(40px); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .g-sheet-bg, .g-sheet-card { animation: none; } }
+
+/* ---- phone layout for the banner and composer ---- */
+.g-bsub { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--muted); } .g-blink { display: inline-block; margin-top: 8px; font-size: 13px; color: var(--accent); }
+@media (max-width: 760px) {
+  .g-banner { flex-wrap: wrap; gap: 10px 12px; margin: 10px 12px 0; padding: 14px; align-items: flex-start; }
+  .g-banner > div:not(.g-spin) { flex: 1 1 calc(100% - 44px); }
+  .g-banner .btn { flex: 1 1 100%; justify-content: center; min-height: 46px; font-size: 15px; }
+  .g-banner .g-dl { width: 100%; }
+  .g-form .btn-p, .g-box-bar .ibtn { min-width: 44px; min-height: 44px; }
+  .g-box textarea { font-size: 16px; }
+  .g-hint { display: none; }
+  body.app-page .nav .kbtn { display: none; }
+}

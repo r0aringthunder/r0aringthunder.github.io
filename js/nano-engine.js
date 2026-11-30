@@ -166,7 +166,7 @@
     return o;
   }
   function HFSession(o, model) {
-    this.model = model; this.sys = ""; this.hist = []; this.l = {}; this.dead = false; this.contextWindow = model.ctx || 4096; this.contextUsage = 0;
+    this.model = model; this.sys = ""; this.hist = []; this.l = {}; this.dead = false; this.contextWindow = HF.device.mobile ? Math.min(model.ctx || 4096, 2048) : (model.ctx || 4096); this.contextUsage = 0;
     var t = o.temperature, s = o.samplingMode; this.temp = t != null ? t : (s && SAMPLING[s] != null ? SAMPLING[s] : 0.7); this.topK = o.topK; this.sample = !(s === "most-predictable" && t == null);
     var self = this; (o.initialPrompts || []).forEach(function (m) { var n = norm(m.role, m.content); if (m.role === "system") self.sys = n.text; else self.hist.push(self._h(n)); });
   }
@@ -198,7 +198,7 @@
     var msgs = this._msgs([{ role: "user", content: userText }]), reserve = Math.min(384, Math.floor(this.contextWindow / 4)), n = turn.images.length ? 0 : await this._count(msgs, true);   // a picture question goes to the vision model, which reads only the question
     while (n + reserve > this.contextWindow && this.hist.length >= 2) { this.hist.splice(0, 2); msgs = this._msgs([{ role: "user", content: userText }]); n = await this._count(msgs, true); this._emit("contextoverflow"); }
     if (n + 64 > this.contextWindow) throw dom("QuotaExceededError", "The input is too large for the model's context window.", { requested: n, contextWindow: this.contextWindow });
-    var params = { max_new_tokens: Math.max(64, Math.min(512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95 };
+    var params = { max_new_tokens: Math.max(64, Math.min(HF.device.mobile ? 320 : 512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95 };
     var text = "", tries = 0, pending = msgs;
     for (;;) {
       var out;
