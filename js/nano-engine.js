@@ -15,6 +15,8 @@
 (function () {
   "use strict";
   var E = window.NanoEngine = {}, HF = window.HFModels;
+  /** Open models run only on the /ai chat page. Everywhere else (home, photography…) the site uses Chrome's built-in model alone and otherwise shows its normal static content. */
+  var HF_OK = /^\/ai\/?$/.test(location.pathname); E.hfAllowed = HF_OK;
   var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
 
   function pref(k, d) { try { var p = JSON.parse(localStorage.getItem("gnano:v1:prefs") || "{}"); return p[k] === undefined ? d : p[k]; } catch (e) { return d; } }
@@ -63,7 +65,7 @@
         if (msg.type === "generate" || msg.type === "vlm") { try { W.w && W.w.postMessage({ type: "interrupt" }); } catch (e) {} }
         else if (msg.type === "load") { E.stopWorker(); rej(dom("AbortError", "Download cancelled")); }   // the only way to stop a download is to end the worker; finished files stay cached
       }
-      if (signal) { if (signal.aborted) return rej(dom("AbortError", "Aborted")); signal.addEventListener("abort", onAbort); }
+      if (signal) { if (signal.aborted) return rej(dom("AbortError", "Aborted")); signal.addEventListener("abort", onAbort, { once: true }); }
       W.pending[id] = function (m) {
         if (m.type === "error") { delete W.pending[id]; var e = new Error(m.message); e.name = m.name || "Error"; rej(e); }
         else if (m.type === "done" || m.type === "ready") { delete W.pending[id]; res(m); }
@@ -80,7 +82,7 @@
     var c = pref("hf", {}) || {}; HF.addCustom(c.custom);
     var llm = c.llm && HF.byId(c.llm) ? c.llm : HF.recommend().id, lm = HF.byId(llm);
     if (HF.device.checked && lm && HF.fit(lm, HF.plan(lm, c.device || "auto")).level === "block") llm = HF.recommend().id;   // never start a model this device can't hold
-    var bad = c.gpuBad || [], dev = c.device || "auto"; if (bad.indexOf(llm) > -1 && dev !== "webgpu") dev = "wasm";   // this GPU produced garbage for this model: stay on the CPU
+    var bad = c.gpuBad || [], dev = c.device || "auto"; if ((bad.indexOf(llm) > -1 || bad.length >= 2) && dev !== "webgpu") dev = "wasm";   // two models garbled on this GPU: its 4-bit path is unreliable, so skip it for everything   // this GPU produced garbage for this model: stay on the CPU
     return { llm: llm, gpuBad: bad, vlm: c.vlm === undefined ? "HuggingFaceTB/SmolVLM-256M-Instruct" : c.vlm, asr: c.asr === undefined ? "onnx-community/whisper-tiny.en" : c.asr, device: dev, custom: c.custom || [] };
   };
   E.setHfConf = function (patch) { setPref("hf", Object.assign({}, pref("hf", {}), patch)); E.refresh(); };
@@ -99,12 +101,16 @@
     var got = 0, wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {} W.loading++; emit("loading", { kind: kind, model: model, cached: cached });
     try { localStorage.setItem(GUARD, JSON.stringify({ kind: kind, id: id, device: plan.device })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
-      await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); } }, null, signal);
+      var pend = null, tmr = 0;   // coalesce progress to ~8 updates a second so the page is never flooded
+      function flushP() { tmr = 0; var m = pend; pend = null; if (!m) return; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); }
+      if (kind === "llm" && W.loaded.llm && W.loaded.llm !== key) { E.stopWorker(); }   // a different chat model: end the worker so the old one's memory is certainly released
+      try { await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; pend = m; if (!tmr) tmr = setTimeout(flushP, 120); } }, null, signal); }
+      finally { if (tmr) clearTimeout(tmr); flushP(); }
       W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); if (!cached) { HF.persist(); emit("cached", { model: model }); }
       if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
         // Some GPUs / drivers turn 4-bit fp16 models into noise. Ask for a few words; if the reply isn't text, run this model on the CPU instead.
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
-        if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
+        if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); try { caches.open(HF.CACHE).then(function (ch) { return ch.delete("https://huggingface.co/" + id + "/resolve/main/onnx/model_" + plan.dtype + ".onnx"); }); } catch (x) {} /* the GPU weights are useless on this device: free the space */ E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
       }
     } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: model, plan: plan };
@@ -115,7 +121,7 @@
   E.crashNote = "";
   document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") return; try { var g = JSON.parse(localStorage.getItem(GUARD) || "null"); if (g) { g.bg = 1; localStorage.setItem(GUARD, JSON.stringify(g)); } } catch (e) {} });
   (function () {
-    var g; try { g = JSON.parse(localStorage.getItem(GUARD) || "null"); localStorage.removeItem(GUARD); } catch (e) { g = null; }
+    if (!HF_OK) return; var g; try { g = JSON.parse(localStorage.getItem(GUARD) || "null"); localStorage.removeItem(GUARD); } catch (e) { g = null; }
     if (!g) return;
     var c = pref("hf", {}) || {}, m = HF.byId(g.id), nm = m ? m.name : "a model";
     if (g.bg) { E.crashNote = "The download of " + nm + " was interrupted when the page left the screen. Keep this page open (and the phone awake) while it downloads — it picks up where it stopped."; return; }
@@ -238,7 +244,7 @@
 
   var hf = {
     name: "hf", label: "In-browser models (Transformers.js)",
-    present: function () { return typeof Worker !== "undefined" && typeof WebAssembly !== "undefined"; },
+    present: function () { return HF_OK && typeof Worker !== "undefined" && typeof WebAssembly !== "undefined"; },
     availability: async function (o) {
       if (!this.present()) return "unavailable"; await HF.detect();
       var c = E.hfConf(), types = ((o && o.expectedInputs) || []).map(function (x) { return x.type; }), id;
@@ -259,7 +265,7 @@
 
   /* ---------- choosing the engine ---------- */
   E.chrome = chrome; E.hf = hf;
-  E.mode = function () { return pref("engine", "auto"); };
+  E.mode = function () { return HF_OK ? pref("engine", "auto") : "chrome"; };
   var resolved = null;
   E.refresh = function () { resolved = null; };
   /** Chrome's model if it has one (waiting out the moment after a reload when it can briefly say "unavailable"), else the in-browser engine. */
@@ -285,8 +291,8 @@
     return { engine: "hf", label: hf.label, model: m.name, id: m.id, size: plan.bytes, device: plan.device, dtype: plan.dtype, source: "huggingface.co" };
   };
   window.NanoLM = {
-    availability: async function (o) { return (await E.resolve()).availability(o); },
-    create: async function (o) { return (await E.resolve()).create(o); },
+    availability: async function (o) { var e = await E.resolve(); return e ? e.availability(o) : "unavailable"; },
+    create: async function (o) { var e = await E.resolve(); if (!e) throw dom("NotSupportedError", "No on-device model is available here."); return e.create(o); },
     params: async function () { var e = await E.resolve(); return e ? e.params() : null; }
   };
 })();

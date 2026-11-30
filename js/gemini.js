@@ -226,7 +226,7 @@
   async function openChat(id) {
     if (S.busy && S.ctl) S.ctl.abort();
     var chat = Store.get(id); if (!chat) return newChat();
-    chat.settings = Object.assign(Store.blank().settings, chat.settings || {}); chat.usage = chat.usage || { used: 0, win: 0, eff: 0 };
+    chat.settings = Object.assign(Store.blank().settings, chat.settings || {}); if (window.NanoTools) NanoTools.migrate(chat.settings.tools); chat.usage = chat.usage || { used: 0, win: 0, eff: 0 };
     S.chat = chat; Store.setPref("last", id); afterOpen();
   }
   async function afterOpen() {
@@ -237,8 +237,10 @@
   function setTitle(t, auto) { S.chat.title = (t || "New chat").slice(0, 60); S.chat.titleAuto = !!auto; ui.title.value = S.chat.title; save(); }
 
   /* ---------- rendering ---------- */
-  var TOOL_IDEAS = { calculator: "What is 18% of 2,340?", datetime: "What time is it in Tokyo right now?", convert_units: "How many miles is 10 km?", wikipedia: "Tell me about the Library of Alexandria", weather: "What’s the weather in Hammond, Louisiana?", about_will: "What has Will built with Laravel?", search_chats: "Which of my chats mention budgets?", chat_stats: "How full is this chat’s context?", portfolio_photos: "What are Will’s latest photos like?", visitor_info: "How many times have I visited this site?" };
-  function toolIdeas(chat) { return toolsOn(chat) ? NanoTools.available(chat.settings.tools.enabled).map(function (t) { return TOOL_IDEAS[t.name]; }).filter(Boolean).slice(0, 3) : []; }
+  var TOOL_IDEAS = { calculator: "What is 18% of 2,340?", datetime: "What time is it in Tokyo right now?", convert_units: "How many miles is 10 km?", wikipedia: "Tell me about the Library of Alexandria", weather: "Weather and golden hour in Hammond, Louisiana", about_will: "What has Will built with Laravel?", search_chats: "Which of my chats mention budgets?", chat_stats: "How full is this chat’s context?", portfolio_photos: "What are Will’s latest photos like?", visitor_info: "How many times have I visited this site?",
+    timer: "Set a 12 minute timer for pasta", random: "Roll 2d6, then flip a coin", color: "What’s #ff6b35 in RGB, and does white text work on it?", text_stats: "Word count: “the quick brown fox jumps over the lazy dog”", date_math: "How many days until Mardi Gras?", golden_hour: "When is golden hour in New Orleans on Saturday?", sun_moon: "What’s the moon phase on Christmas?", air_quality: "What’s the air quality in Baton Rouge?",
+    site_search: "Search this site for Laravel", resume_query: "Where did Will work in 2022?", open_page: "Take me to the photography page", theme: "Switch to light mode", github: "What has Will pushed to GitHub lately?", currency: "How much is 250 USD in euros?", define: "Define serendipity" };
+  function toolIdeas(chat) { if (!toolsOn(chat)) return []; var l = NanoTools.available(chat.settings.tools.enabled).filter(function (t) { return TOOL_IDEAS[t.name]; }), out = []; while (l.length && out.length < 3) out.push(TOOL_IDEAS[l.splice(Math.floor(Math.random() * l.length), 1)[0].name]); return out; }
   function emptyState() {
     var p = persona(S.chat.persona) || PERSONAS[0];
     var e = el("div", "g-empty", '<div class="g-orb"></div><h2>Gemini Nano <span class="acc">· ' + esc(p.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Chats are saved in this browser only.' + (caps.img ? " Attach photos" : "") + (caps.audio ? (caps.img ? " or record audio" : " Record audio") : "") + (caps.img || caps.audio ? " to ask about them." : "") + '</p><div class="g-ideas"></div>');
@@ -392,7 +394,7 @@
     S.queued = { text: text, atts: atts, chat: S.chat.id }; ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts(); drawQueue(); drawHint();
   }
   function flushQueue() {
-    var q = S.queued; if (!q) return; S.queued = null; drawQueue();
+    var q = S.queued; if (!q || S.busy || !S.ready) return; S.queued = null; drawQueue();
     if (S.chat && S.chat.id === q.chat) setTimeout(function () { send(q.text, { atts: q.atts }); }, 0);
   }
   async function send(text, opts) {
@@ -438,7 +440,7 @@
       if (toolsOn(chat) || (window.NanoTools && chat.settings.tools && chat.settings.tools.on && NanoTools.isMeta(text))) {
         abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
         var routed = await NanoTools.route({
-          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, noLLM: !(S.engine && S.engine.engine === "chrome"), direct: !(S.engine && S.engine.engine === "chrome"),
+          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, images: mediaAtts.filter(function (a) { return a.kind === "image"; }).map(function (a) { return { name: a.name, blob: a.blob }; }), files: fileAtts.map(function (f) { return { name: f.name, text: f.text }; }), noLLM: !(S.engine && S.engine.engine === "chrome"), direct: !(S.engine && S.engine.engine === "chrome"),
           create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
           onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); toBottom(); }   // cards add height: keep following them (unless the reader scrolled away)
         });
@@ -788,9 +790,23 @@
   function modelName() { var i = S.engine; return !i || !i.engine ? "No model" : i.engine === "chrome" ? "Gemini Nano" : i.model; }
   function drawModelBtn() {
     var b = $("#g-model"); if (!b || !eng) return; b.hidden = !eng.supported();
+    if (S.loadPct != null) {   // loading: a live ring instead of the model name
+      var pct = Math.round(S.loadPct * 100), C = 50.27;
+      if (!b.dataset.ld) { b.dataset.ld = 1; b.innerHTML = '<svg class="g-ring-mini" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="8"/><circle class="arc" cx="10" cy="10" r="8"/></svg><span></span><i class="bi bi-chevron-up"></i>'; }
+      $(".arc", b).style.strokeDashoffset = String(C * (1 - S.loadPct)); $("span", b).textContent = (S.loadPct > 0 ? "Loading " + pct + "%" : "Loading…"); return;
+    }
+    delete b.dataset.ld;
     var auto = eng.mode() === "auto", hf = S.engine && S.engine.engine === "hf";
     b.innerHTML = '<i class="bi bi-' + (hf ? "box" : "cpu") + '"></i><span>' + (auto ? "<em>Auto</em> · " : "") + esc(modelName()) + (hf && S.engine.device === "webgpu" ? " · GPU" : hf ? " · CPU" : "") + '</span><i class="bi bi-chevron-up"></i>';
   }
+  /** Loading a model you already have: no card. The composer itself shows it (ring on the model chip, hairline on the box), and you can keep typing. */
+  var ph0 = null;
+  function beginInline() {
+    S.loadPct = 0; ph0 = ph0 || ui.input.placeholder; ui.form.classList.remove("off"); ui.form.classList.add("loading"); ui.input.disabled = false; ui.send.disabled = false;
+    ui.input.placeholder = "Loading… you can type now"; drawModelBtn(); inlineProg(0);
+  }
+  function endInline() { if (S.loadPct == null) return; S.loadPct = null; ui.form.classList.remove("loading"); if (ph0) ui.input.placeholder = ph0; inlineProg(0); drawModelBtn(); }
+  function inlineProg(p) { var i = $("#g-box-prog"); if (i) i.style.transform = "scaleX(" + (S.loadPct == null ? 0 : Math.max(0.03, p)) + ")"; }
   function closeModelMenu() { sheet.open = false; if (eng) eng.crashNote = ""; document.body.classList.remove("g-sheet-on"); var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) { b.setAttribute("aria-expanded", "false"); } }
   async function openModelMenu() {
     var m = $("#g-modelmenu"), b = $("#g-model"); if (sheet.open) return closeModelMenu();
@@ -811,7 +827,7 @@
   }
   function renderAgent() {
     var chat = S.chat; if (!chat || !window.NanoTools) return;
-    var t = chat.settings.tools, net = pref("net", false) === true, box = $("#s-tools-list");
+    var t = chat.settings.tools, net = pref("net", true) === true, box = $("#s-tools-list");
     $("#s-tools-on").checked = !!t.on; $("#s-tools-steps").value = t.steps; $("#s-tools-steps-v").textContent = t.steps + (t.steps === 1 ? " call" : " calls"); $("#s-net").checked = net;
     box.innerHTML = '<h3 class="g-ch">Tools</h3>';
     ["local", "site", "app", "web"].forEach(function (g) {
@@ -833,7 +849,7 @@
     $("#s-tools-steps").addEventListener("change", function () { var v = +this.value; setSet(function (st) { st.tools.steps = v; }); });
     $("#s-net").addEventListener("change", function () {
       var v = this.checked;
-      if (v && !confirm("Turn on internet tools?\n\nWhen the model uses one, only that tool’s own query (a place name, a search term) is sent to the site named on the tool — Wikipedia, Open-Meteo or southshore.photo. Your messages and chats never leave this device.\n\nFor “weather here”, your browser asks you for permission to share your location first (you can say no); the coordinates are rounded to about 1 km and sent only to Open-Meteo.\n\nEvery request is listed under Internet.")) { this.checked = false; return; }
+      if (v && !confirm("Turn on internet tools?\n\nWhen the model uses one, only that tool’s own query (a place name, a word to define, a currency pair, a search term) is sent to the site named on the tool — Wikipedia, Open-Meteo, GitHub, Frankfurter, dictionaryapi.dev or southshore.photo. Your messages and chats never leave this device.\n\nFor “weather here”, your browser asks you for permission to share your location first (you can say no); the coordinates are rounded to about 1 km and sent only to Open-Meteo.\n\nEvery request is listed under Internet.")) { this.checked = false; return; }
       Store.setPref("net", v); renderAgent(); drawMeters(); if (S.chat && !S.chat.messages.length) renderChat(); toast(v ? "Internet tools allowed." : "Internet tools off.");
     });
     $("#g-netclear").addEventListener("click", function () { NanoTools.netlog.length = 0; renderNetLog(); });
@@ -905,8 +921,8 @@
 
   /* ---------- wiring ---------- */
   function wire() {
-    ui.form.addEventListener("submit", function (e) { e.preventDefault(); if (S.busy && S.ctl) S.ctl.abort(); else send(); });
-    ui.input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) send(); else queueMsg(); } });
+    ui.form.addEventListener("submit", function (e) { e.preventDefault(); if (S.busy && S.ctl) S.ctl.abort(); else if (!S.ready) queueMsg(); else send(); });
+    ui.input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy && S.ready) send(); else queueMsg(); } });
     ui.input.addEventListener("input", function () { ui.input.style.height = "auto"; ui.input.style.height = Math.min(ui.input.scrollHeight, 180) + "px"; drawHint(); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") { if (S.busy && S.ctl) S.ctl.abort(); closePanels(); } });
     ui.attach.addEventListener("click", function () { ui.file.click(); }); ui.file.addEventListener("change", function () { addAtt(ui.file.files); ui.file.value = ""; });
@@ -925,6 +941,8 @@
     main.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });
     main.addEventListener("drop", function (e) { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; dropEl.classList.remove("on"); if (S.ready) addAtt(e.dataTransfer.files); });
     // A tool that needs the visitor to answer (the weather tool asking where): a typed place, or the browser's location.
+    /** The question the asking tool wants sent back with the place filled in (golden hour keeps asking about golden hour). */
+    function askQ(form) { var card = form.closest(".g-call"), msg = form.closest(".g-msg"), m = msg && S.chat.messages[+msg.dataset.i], j = msg ? $$(".g-call", msg).indexOf(card) : -1; return m && m.tools && m.tools[j] && m.tools[j].ask && m.tools[j].ask.q; }
     function answerAsk(form) {
       var card = form.closest(".g-call"), msg = form.closest(".g-msg"), m = msg && S.chat.messages[+msg.dataset.i], j = msg ? $$(".g-call", msg).indexOf(card) : -1;
       if (m && m.tools && m.tools[j]) { m.tools[j].answered = true; save(); }
@@ -933,13 +951,13 @@
     ui.log.addEventListener("submit", function (e) {
       var f = e.target.closest && e.target.closest(".tw-askform"); if (!f) return; e.preventDefault();
       var place = f.elements.place.value.trim(); if (!place) return; if (S.busy) { toast("Wait for the current reply to finish."); return; }
-      answerAsk(f); send("What’s the weather in " + place + "?");
+      var q = askQ(f); answerAsk(f); send(q && q.place ? q.place.replace("{place}", place) : "What’s the weather in " + place + "?");
     });
     ui.log.addEventListener("click", async function (e) {
       var b = e.target.closest && e.target.closest(".tw-geo"); if (!b) return; var f = b.closest(".tw-askform"), note = f.parentNode.querySelector(".tw-askmsg");
       if (S.busy) { toast("Wait for the current reply to finish."); return; }
       b.disabled = true; note.textContent = "Waiting for your browser…";
-      try { await NanoTools.locate(); answerAsk(f); send("What’s the weather at my current location?"); }
+      try { await NanoTools.locate(); var q2 = askQ(f); answerAsk(f); send(q2 && q2.here ? q2.here : "What’s the weather at my current location?"); }
       catch (err) { b.disabled = false; note.textContent = err.message + (err.reason === "denied" ? " Allow location for this site in the address bar, or type a place instead." : " Type a place instead."); }
     });
     // A thumbnail link from the portfolio feed expires after a few hours: fall back to the photo's permanent address.
@@ -990,22 +1008,24 @@
   function bannerWire() { $$("[data-copy]", ui.banner).forEach(function (b) { b.addEventListener("click", function () { copy(b.dataset.copy, function () { toast("Copied — paste it into a new tab."); }); }); }); }
 
   async function startModel() {
-    banner(document.body.classList.contains("g-setup-on") ? "setup" : "", '<div class="g-spin"></div><div style="flex:1"><b id="g-load-t">Preparing the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
-    S.createCtl = new AbortController(); $("#g-dl-cancel").addEventListener("click", function () { S.createCtl.abort(); });
+    var first = document.body.classList.contains("g-setup-on");
+    if (first) banner("setup", '<div class="g-setup"><div class="g-spin big"></div><h2 id="g-load-t">Preparing your AI…</h2><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt">Starting…</span><small>This only happens once. Keep this screen open.</small><button class="btn" id="g-dl-cancel" type="button">Cancel</button></div>');
+    else { banner(); beginInline(); }
+    S.createCtl = new AbortController(); var cx = $("#g-dl-cancel"); if (cx) cx.addEventListener("click", function () { S.createCtl.abort(); });
     // If Chrome is slow to bring the model up (common right after a hard refresh), say so and offer a clean restart.
-    var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); if (t && !S.ready) t.textContent = "Taking longer than usual — Chrome may still be loading the model…"; if (c) c.textContent = "restart"; }, 12000);
+    var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); var hfe = S.engine && S.engine.engine === "hf"; if (t && !S.ready) t.textContent = hfe ? "Still loading — bigger models take a little while to start…" : "Taking longer than usual — Chrome may still be loading the model…"; if (c && !hfe) c.textContent = "restart"; }, 12000);
     try {
       await ensureSession(S.chat, function (loaded) {
         var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"), ti = $("#g-load-t");
-        if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
+        S.loadPct != null && (S.loadPct = p, inlineProg(p), requestAnimationFrame(drawModelBtn)); if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
         if (ti && p >= 1) ti.textContent = "Starting the model…";   // after the download Chrome still loads it into memory
       });
       clearTimeout(slow); try { S.engine = await NanoEngine.info(); drawModelBtn(); if (NanoEngine.crashNote) { toast(NanoEngine.crashNote); NanoEngine.crashNote = ""; } } catch (x) {}
-      S.ready = true; S.createCtl = null; document.body.classList.remove("g-setup-on"); sheet.dl = null; if (S.closeOnReady) { S.closeOnReady = false; closeModelMenu(); toast(modelName() + " is ready."); } banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
+      S.ready = true; S.createCtl = null; document.body.classList.remove("g-setup-on"); endInline(); sheet.dl = null; if (S.closeOnReady) { S.closeOnReady = false; closeModelMenu(); toast(modelName() + " is ready."); } banner(); lock(false); setBadge("model ready · on-device", "ok"); setTimeout(flushQueue, 0); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
     } catch (e) {
-      clearTimeout(slow); S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
+      clearTimeout(slow); S.createCtl = null; endInline(); if (e && e.name === "AbortError") { init(true); return; }
       banner("bad", '<i class="bi bi-exclamation-triangle"></i><div><b>Couldn’t start the model</b><br>' + esc((e && e.message) || String(e)) + '</div><button class="btn btn-sm" id="g-retry" type="button">try again</button>'); $("#g-retry").addEventListener("click", startModel);
-      setBadge("error", "bad"); diag("model", "Model", (e && e.name) || "error", "bad");
+      setBadge("error", "bad"); lock(true); diag("model", "Model", (e && e.name) || "error", "bad");
     }
   }
   async function init(again) {

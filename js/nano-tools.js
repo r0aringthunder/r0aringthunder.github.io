@@ -14,14 +14,17 @@
   "use strict";
   var T = window.NanoTools = {}, enc = encodeURIComponent;
   function pref(k, d) { try { var p = JSON.parse(localStorage.getItem("gnano:v1:prefs") || "{}"); return p[k] === undefined ? d : p[k]; } catch (e) { return d; } }
+  // Tools (and internet tools) are on by default. Visitors who saw the old "off" default once get the new one once; after that their choice sticks.
+  try { var pp = JSON.parse(localStorage.getItem("gnano:v1:prefs") || "{}"); if (pp.toolsV !== 2) { if (pp.net === false) delete pp.net; pp.toolsV = 2; localStorage.setItem("gnano:v1:prefs", JSON.stringify(pp)); } } catch (e) {}
 
   /* ---------- the network log + the one place tools may touch the internet ---------- */
   T.netlog = []; var netListeners = [];
   T.onNet = function (f) { netListeners.push(f); };
   T.log = function (host, what) { logNet(host, what); };   // the engine writes its model downloads here too
+  T.arg = arg;
   function logNet(host, what) { T.netlog.unshift({ t: Date.now(), host: host, what: what }); T.netlog.length = Math.min(T.netlog.length, 30); netListeners.forEach(function (f) { try { f(); } catch (e) {} }); }
   async function netFetch(host, what, url, signal) {
-    if (pref("net", false) !== true) throw new Error("Internet tools are turned off (Agent → Internet).");
+    if (pref("net", true) !== true) throw new Error("Internet tools are turned off (Agent → Internet).");
     logNet(host, what);
     var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 8000);
     if (signal) signal.addEventListener("abort", function () { ctl.abort(); });
@@ -29,6 +32,7 @@
     catch (e) { if (e && e.name === "AbortError" && !(signal && signal.aborted)) throw new Error(host + " took too long to answer."); throw e; }
     finally { clearTimeout(t); }
   }
+  T.fetchJSON = netFetch;
 
   /* ---------- calculator: a small parser, no eval ---------- */
   var FN = { sqrt: Math.sqrt, abs: Math.abs, sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, ln: Math.log, log: Math.log10, log2: Math.log2, exp: Math.exp, floor: Math.floor, ceil: Math.ceil, round: Math.round, min: Math.min, max: Math.max, pow: Math.pow };
@@ -80,7 +84,7 @@
   var WMO = { 0: "clear sky", 1: "mostly clear", 2: "partly cloudy", 3: "overcast", 45: "fog", 48: "freezing fog", 51: "light drizzle", 53: "drizzle", 55: "heavy drizzle", 61: "light rain", 63: "rain", 65: "heavy rain", 66: "freezing rain", 67: "heavy freezing rain", 71: "light snow", 73: "snow", 75: "heavy snow", 80: "rain showers", 81: "rain showers", 82: "violent rain showers", 95: "thunderstorm", 96: "thunderstorm with hail", 99: "severe thunderstorm with hail" };
 
   /* ---------- the tools ---------- */
-  function arg(type, desc, req) { return { type: type, desc: desc, required: req !== false }; }
+  function arg(type, desc, req, max) { return { type: type, desc: desc, required: req !== false, max: max }; }
   T.tools = [
     { name: "calculator", group: "local", icon: "calculator", description: "Exact arithmetic. Supports + - * / ^ %, parentheses, sqrt, abs, round, min, max, log, ln, sin, cos, tan, pi, e.",
       args: { expression: arg("string", "e.g. 0.18 * 2340 or sqrt(144) + 3^2") }, run: function (a) { return { expression: a.expression, result: calc(a.expression) }; } },
@@ -134,32 +138,63 @@
         Object.defineProperty(wiki, "_card", { value: { thumb: p.thumbnail && p.thumbnail.source, tagline: p.description || "" }, enumerable: false });
         return wiki;
       } },
-    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", timeout: 60000, description: "Current weather and a 3-day outlook for a place, or for where the visitor is.",
-      args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas — or \"here\" for the visitor's own location", false) },
+    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", timeout: 60000, description: "Current weather and a 3-day outlook for a place, or for where the visitor is. Can add golden hour, air quality and moon/tides for the same place to one answer.",
+      args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas — or \"here\" for the visitor's own location", false),
+        include: arg("string", "optional extras for the same place, comma separated: golden_hour, air_quality, sun_moon", false),
+        date: arg("string", "day for the golden_hour / sun_moon extras, e.g. tomorrow or 2026-12-25; omit for today", false) },
       run: async function (a, ctx) {
-        var q = String(a.location || "").trim(), here = !q || HERE.test(q), lat, lon, label = null;
-        if (here) {
-          // The visitor's own place comes from the browser's location API (they get the browser's permission prompt and can say no).
-          // If it's blocked or unavailable the tool asks for a place instead of guessing one.
-          try { var g = T.geo || await T.locate(); lat = g.lat; lon = g.lon; }
-          catch (e) { var need = new Error(e.message); need.ask = { kind: "location", reason: e.reason || "unavailable", message: e.message }; throw need; }
-        } else {
-          var parts = q.split(",").map(function (s) { return s.trim(); }), name = parts[0], region = parts.slice(1).join(" ").toLowerCase();
-          var gj = await netFetch("open-meteo.com", "place: " + q, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(name) + "&count=10&language=en&format=json", ctx.signal);
-          var cand = (gj.results || []).filter(function (r) { return !region || [r.admin1, r.country, r.country_code].some(function (f) { return f && String(f).toLowerCase().indexOf(region) > -1; }); });
-          cand = (cand.length ? cand : (region ? [] : gj.results || [])).slice().sort(function (x, y) { return (y.population || 0) - (x.population || 0); });   // the best-known place of that name
-          var pl = cand[0]; if (!pl) return "Couldn't find a place called “" + q + "”. Ask the visitor for a city and state or country.";
-          lat = pl.latitude; lon = pl.longitude; label = [pl.name, pl.admin1, pl.country].filter(Boolean).join(", ");
-        }
-        var w = await netFetch("open-meteo.com", here ? "forecast for your location (rounded to ~1 km)" : "forecast for " + label, "https://api.open-meteo.com/v1/forecast?latitude=" + lat + "&longitude=" + lon + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal);
-        var c = w.current || {}, d = w.daily || {};
-        var wx = { place: label || ("Near you · " + String(w.timezone || "your location").replace(/_/g, " ")), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
+        var inc = parseInclude(a.include);
+        // The visitor's own place comes from the browser's location API (they get the browser's permission prompt and can say no).
+        // If it's blocked or unavailable the tool asks for a place instead of guessing one.
+        var pl = await T.place(a.location, ctx, T.askQ("weather", inc, a.date));
+        if (!pl) return "Couldn't find a place called “" + String(a.location).trim() + "”. Ask the visitor for a city and state or country.";
+        var jobs = [netFetch("open-meteo.com", pl.here ? "forecast for your location (rounded to ~1 km)" : "forecast for " + pl.label, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.lat + "&longitude=" + pl.lon + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal)];
+        inc.forEach(function (n) { jobs.push(T.extra[n](pl, { date: a.date }, ctx).catch(function (e) { return { error: (e && e.message) || "failed" }; })); });
+        var all = await Promise.all(jobs), w = all[0], c = w.current || {}, d = w.daily || {};
+        var wx = { place: pl.label || ("Near you · " + String(w.timezone || "your location").replace(/_/g, " ")), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
           next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) };
+        var xs = {}, xv = {};
+        inc.forEach(function (n, i) { var r = all[i + 1]; if (r && r.error) xs[n] = { error: r.error }; else if (r) { xs[n] = r.text; xv[n] = r.view; } });
+        if (inc.length) wx.extras = xs;
+        Object.defineProperty(wx, "_x", { value: xv, enumerable: false });   // for the card only
         Object.defineProperty(wx, "_sky", { value: { code: c.weather_code, day: c.is_day !== 0 }, enumerable: false });
         return wx;
       } }
   ];
   var HERE = /^(here|local|locally|nearby|near me|near here|current|current (location|place|area)|my (current |local )?(location|area|city|town|place)|where i am|where i'm at|my area|home)$/i;
+  /* ---------- places: one lookup shared by the weather tool and its companions (golden hour, air quality, moon & tides) ---------- */
+  T.extra = {};   // name → async function (place, {date}, ctx) → { text, view }; filled in by js/nano-tools-extra.js
+  var XALIAS = { golden_hour: "golden_hour", golden: "golden_hour", sunrise: "golden_hour", sunset: "golden_hour", air_quality: "air_quality", aqi: "air_quality", air: "air_quality", sun_moon: "sun_moon", moon: "sun_moon", tides: "sun_moon", tide: "sun_moon", moon_tides: "sun_moon" };
+  function parseInclude(s) {
+    var out = []; String(s || "").toLowerCase().split(/[,\s]+/).forEach(function (w) { var n = XALIAS[w.replace(/[^a-z_]/g, "")]; if (n && out.indexOf(n) < 0 && T.extra[n]) out.push(n); });
+    return out;
+  }
+  var placeCache = {};
+  /** Resolves a place name (or "here"). Returns { lat, lon, label, tz, here } or null when no such place exists.
+      "here" asks the browser for its location; if that fails the thrown error carries `ask`, which makes the chat ask the visitor. */
+  T.place = async function (q, ctx, askq) {
+    q = String(q == null ? "" : q).trim();
+    if (!q || HERE.test(q)) {
+      try { var g = T.geo || await T.locate(); return { lat: g.lat, lon: g.lon, label: null, here: true, tz: Intl.DateTimeFormat().resolvedOptions().timeZone }; }
+      catch (e) { var need = new Error(e.message); need.ask = { kind: "location", reason: e.reason || "unavailable", message: e.message, q: askq || null }; throw need; }
+    }
+    var key = q.toLowerCase(); if (placeCache[key]) return placeCache[key];
+    var parts = q.split(",").map(function (s) { return s.trim(); }), name = parts[0], region = parts.slice(1).join(" ").toLowerCase();
+    var gj = await netFetch("open-meteo.com", "place: " + q, "https://geocoding-api.open-meteo.com/v1/search?name=" + enc(name) + "&count=10&language=en&format=json", ctx && ctx.signal);
+    var cand = (gj.results || []).filter(function (r) { return !region || [r.admin1, r.country, r.country_code].some(function (f) { return f && String(f).toLowerCase().indexOf(region) > -1; }); });
+    cand = (cand.length ? cand : (region ? [] : gj.results || [])).slice().sort(function (x, y) { return (y.population || 0) - (x.population || 0); });   // the best-known place of that name
+    var pl = cand[0]; if (!pl) return null;
+    return (placeCache[key] = { lat: pl.latitude, lon: pl.longitude, label: [pl.name, pl.admin1, pl.country].filter(Boolean).join(", "), here: false, tz: pl.timezone || "UTC" });
+  };
+  /** What the "where?" card sends when the visitor answers: the same question, with the place filled in. */
+  var XNAME = { golden_hour: "golden hour", air_quality: "the air quality", sun_moon: "the moon and tides" };
+  T.askQ = function (tool, inc, date) {
+    var d = date ? (/^(today|tomorrow|tonight|yesterday)$/i.test(date) ? " " : " on ") + date : "", list;
+    if (tool === "weather") { var w = ["the weather"].concat((inc || []).map(function (n) { return XNAME[n]; })); list = w.length > 1 ? w.slice(0, -1).join(", ") + " and " + w[w.length - 1] : w[0]; }
+    else list = XNAME[tool];
+    var q = tool === "golden_hour" ? "When is golden hour" : "What’s " + list;
+    return { place: q + " in {place}" + d + "?", here: q + " at my current location" + d + "?" };
+  };
   /** Asks the browser where the visitor is. Coordinates are rounded to ~1 km and kept only for this page view. */
   T.geo = null;
   T.locate = function () {
@@ -191,15 +226,25 @@
     chat_stats: function (r) { return r; },
     portfolio_photos: function (r) { return { photos: (r._photos || []).slice(0, 8) }; },
     wikipedia: function (r) { return typeof r === "string" ? null : { title: r.title, extract: String(r.summary || "").slice(0, 320), url: r.url, thumb: r._card && r._card.thumb, tagline: r._card && r._card.tagline }; },
-    weather: function (r) { return typeof r === "string" ? null : { place: r.place, now: r.now, days: r.next_days, code: r._sky && r._sky.code, day: r._sky ? r._sky.day : true }; }
+    weather: function (r) { return typeof r === "string" ? null : { place: r.place, now: r.now, days: r.next_days, code: r._sky && r._sky.code, day: r._sky ? r._sky.day : true, x: r._x || null }; }
   };
   T.tools.forEach(function (t) { t.view = VIEW[t.name]; });
   T.byName = function (n) { return T.tools.filter(function (t) { return t.name === n; })[0] || null; };
   T.GROUPS = { local: "On this device", site: "This site", app: "This app", web: "Internet" };
-  T.defaults = ["calculator", "datetime", "convert_units", "about_will", "visitor_info", "search_chats", "chat_stats"];   // internet tools are never on by default
+  T.defaults = T.tools.map(function (t) { return t.name; });   // every tool is on by default, internet tools included
+  /** Adds a tool (js/nano-tools-extra.js). It brings its own brief / view / hint / direct, and is on by default. */
+  T.register = function (def) { T.tools.push(def); T.defaults.push(def.name); return def; };
+  /** Brings a saved chat's tool settings up to date: everything on once, and tools added later switch on by themselves. */
+  T.migrate = function (t) {
+    if (!t) return;
+    t.enabled = t.enabled || []; t.seen = t.seen || [];
+    if (t.v !== 2) { t.v = 2; t.on = true; }
+    T.defaults.forEach(function (n) { if (t.seen.indexOf(n) < 0) { t.seen.push(n); if (t.enabled.indexOf(n) < 0) t.enabled.push(n); } });
+  };
+  T.blankSettings = function () { return { on: true, v: 2, enabled: T.defaults.slice(), seen: T.defaults.slice(), steps: 3 }; };
   /** The enabled tools that may actually run right now (an internet tool also needs the global switch). */
   T.available = function (enabled) {
-    var net = pref("net", false) === true;
+    var net = pref("net", true) === true;
     return T.tools.filter(function (t) { return (enabled || []).indexOf(t.name) > -1 && (t.group !== "web" || net); });
   };
   function sig(t) { return t.name + "(" + Object.keys(t.args).map(function (k) { return k + (t.args[k].required ? "" : "?") + ": " + t.args[k].type; }).join(", ") + ")"; }
@@ -226,7 +271,7 @@
     Object.keys(tool.args).forEach(function (k) {
       var spec = tool.args[k], v = a[k];
       if (v === undefined || v === null || v === "") { if (spec.required) throw new Error("Missing “" + k + "”."); return; }
-      if (tool.name === "calculator" && k === "expression" && !/^[\d\s+\-*/^%().,a-z]+$/i.test(String(v))) throw new Error("That isn’t a calculation."); if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, 300);
+      if (tool.name === "calculator" && k === "expression" && !/^[\d\s+\-*/^%().,a-z]+$/i.test(String(v))) throw new Error("That isn’t a calculation."); if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, spec.max || 300);
       out[k] = v;
     });
     return out;
@@ -259,15 +304,35 @@
 
   /** Picks tools and arguments straight from the message. Small open models can't write reliable JSON, so on those the page
       decides what to call (and the model only writes the answer); Chrome's constrained model uses this first, then its own router. */
+  var MON = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+  /** What a date sounds like in a sentence (also used to pull "tomorrow" or "December 25" out of a question). */
+  T.DATE_SRC = "today|tonight|tomorrow|yesterday|day after tomorrow|(?:next |last |this |on )?(?:mon|tues|wednes|thurs|fri|satur|sun)day|\\d{4}-\\d{2}-\\d{2}|\\d{1,2}/\\d{1,2}(?:/\\d{2,4})?|(?:" + MON + ")\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s*\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:of\\s+)?(?:" + MON + ")(?:,?\\s*\\d{4})?|christmas(?: eve| day)?|new year'?s?(?: day| eve)?|halloween|valentine'?s?(?: day)?|easter|mardi gras|thanksgiving|independence day|(?:the )?(?:fourth|4th) of july|st\\.? patrick'?s? day|memorial day|labou?r day";
+  function dayPhrase(l) { var m = String(l).match(new RegExp("\\b(?:" + T.DATE_SRC + ")\\b", "i")); return m ? m[0].trim().replace(/^on /, "") : ""; }
+  T.dayPhrase = dayPhrase;
+  /** "…in Hammond, Louisiana tomorrow" → "Hammond, Louisiana". Only capitalised place names count. */
+  function placeFrom(t) {
+    var m = String(t).match(/\b(?:in|for|at|near|around)\s+([A-Z][\w.'-]*(?:\s+[A-Z][\w.'-]*)*(?:,\s*[A-Z][\w .'-]*)?)/); if (!m) return "";
+    return m[1].replace(/\s+(today|tomorrow|tonight|right now|now|please|on|at|for|this|next|and|with)\b.*$/i, "").replace(/[?.!\s]+$/, "");
+  }
+  T.placeFrom = placeFrom;
   var TZ = { tokyo: "Asia/Tokyo", london: "Europe/London", "new york": "America/New_York", chicago: "America/Chicago", "los angeles": "America/Los_Angeles", paris: "Europe/Paris", sydney: "Australia/Sydney", berlin: "Europe/Berlin", dubai: "Asia/Dubai", delhi: "Asia/Kolkata" };
-  T.heuristic = function (text, names) {
+  T.heuristics = [];   // js/nano-tools-extra.js adds one per new tool: function (text, lowercased, enabledNames, add, out, {images, files})
+  T.heuristic = function (text, names, o) {
     var t = String(text || "").trim(), l = t.toLowerCase(), out = [], has = function (n) { return names.indexOf(n) > -1; }, m;
     if (!t || t.length > 400) return out;
     function add(tool, args) { if (has(tool) && !out.some(function (o) { return o.tool === tool; })) out.push({ tool: tool, args: args }); }
-    if (/\b(weather|temperature|forecast|how (hot|cold|warm)|is it (raining|snowing|sunny))\b/.test(l)) {
-      m = t.match(/\b(?:in|for|at|near)\s+([A-Z][\w .'-]*(?:,\s*[A-Z][\w .'-]*)?)/);
-      var loc = m ? m[1].replace(/\s+(today|tomorrow|tonight|right now|now|please)\b.*$/i, "").replace(/[?.!\s]+$/, "") : "";
-      add("weather", { location: loc && !/^(my|the)\b/i.test(loc) ? loc : "here" });
+    // Weather and its companions. Asked together ("weather and golden hour in Paris") they become ONE weather call with extras;
+    // asked alone ("when is golden hour in Paris tomorrow?") each is its own call.
+    var inc = [];
+    if (/\b(golden|magic|blue) hour\b|\bsun(rise|set)\b|\bdawn\b|\bdusk\b|\bsun ?(up|down)\b/.test(l)) inc.push("golden_hour");
+    if (/\b(air quality|aqi|air pollution|pollution|smog|pm ?2\.?5|pollen)\b/.test(l)) inc.push("air_quality");
+    if (/\b(moon|moonlight|tides?|lunar)\b/.test(l)) inc.push("sun_moon");
+    var isWx = /\b(weather|temperature|forecast|how (hot|cold|warm)|is it (raining|snowing|sunny))\b/.test(l);
+    if (isWx || inc.length) {
+      var loc = placeFrom(t), day = dayPhrase(l);
+      loc = loc && !/^(my|the)\b/i.test(loc) && !new RegExp("^(?:" + T.DATE_SRC + ")$", "i").test(loc) ? loc : "here";
+      if (isWx && has("weather")) { var wa = { location: loc }; if (inc.length) { wa.include = inc.join(","); if (day) wa.date = day; } add("weather", wa); }
+      else inc.forEach(function (n) { var a = { location: loc }; if (day && n !== "air_quality") a.date = day; add(n, a); });
     }
     if ((m = l.match(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d[\d,.]*)/))) add("calculator", { expression: m[1] + "/100*" + m[2].replace(/,/g, "") });
     else if ((m = l.match(/square root of\s*(\d+(?:\.\d+)?)/))) add("calculator", { expression: "sqrt(" + m[1] + ")" });
@@ -285,8 +350,9 @@
     if (/\b(how many times|my visits?|have i (been|visited)|my favou?rite page)\b/.test(l)) add("visitor_info", {});
     if (/\b(context (window|usage|left)|how (full|many tokens)|tokens? (used|left))\b/.test(l)) add("chat_stats", {});
     var wq = null, w = /\bwikipedia\b/.test(l), ask = t.replace(/^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:use|check|search|ask|look (?:it )?up on|via)\s+wikipedia\s+(?:to|and|for|about)?\s*/i, "").replace(/\s+(?:on|from|using|in)\s+wikipedia\b.*$/i, "").replace(/\s+wikipedia\b/i, "");
-    if ((m = ask.match(/^(?:tell me (?:more )?about|what do you know about|look up|lookup|search(?: for)?|learn about|info(?:rmation)? (?:on|about)|explain|describe|who (?:is|was|are|were)|what (?:is|was|are|were)|define|give me (?:a )?(?:summary|overview) of)\s+(?:an?\s+|the\s+)?(.{2,80}?)[?.!\s]*$/i)) || (w && (m = ask.match(/^(.{2,80}?)[?.!\s]*$/)))) wq = m[1];
+    if ((m = ask.match(/^(?:tell me (?:more )?about|what do you know about|look up|lookup|search(?: for)?|learn about|info(?:rmation)? (?:on|about)|explain|describe|who (?:is|was|are|were)|what (?:is|was|are|were)|give me (?:a )?(?:summary|overview) of)\s+(?:an?\s+|the\s+)?(.{2,80}?)[?.!\s]*$/i)) || (w && (m = ask.match(/^(.{2,80}?)[?.!\s]*$/)))) wq = m[1];
     if (wq && !/\b(you|your|yourself|i|my|me|we|us|will|mercer|this (chat|site|page|conversation)|today|time|date|weather)\b/i.test(wq) && (w || !out.length)) add("wikipedia", { query: wq });
+    T.heuristics.forEach(function (h) { try { h(t, l, names, add, out, o || {}); } catch (e) {} });
     return out;
   };
 
@@ -301,14 +367,15 @@
     weather: function (r) {
       if (typeof r === "string") return r; var n = r.now, out = "**" + r.place + "** right now: **" + Math.round(n.temperature_f) + "°F**, " + String(n.conditions).toLowerCase() + " (feels like " + Math.round(n.feels_like_f) + "°F), wind " + Math.round(n.wind_mph) + " mph.";
       var nx = (r.next_days || []).slice(0, 3).map(function (x) { return new Date(x.date + "T12:00").toLocaleDateString("en-US", { weekday: "short" }) + " " + Math.round(x.high_f) + "°/" + Math.round(x.low_f) + "°" + (x.rain_chance_pct ? " · " + x.rain_chance_pct + "% rain" : ""); });
-      return out + (nx.length ? "\n\n" + nx.join("  ·  ") : "") + "\n\n*Source: Open-Meteo*";
+      var ex = r.extras ? Object.keys(r.extras).map(function (k) { var e = r.extras[k], t = e && !e.error && T.byName(k) && T.byName(k).direct; return e && e.error ? "**" + k.replace(/_/g, " ") + ":** " + e.error : t ? t(e) : ""; }).filter(Boolean) : [];
+      return out + (nx.length ? "\n\n" + nx.join("  ·  ") : "") + (ex.length ? "\n\n" + ex.join("\n\n") : "") + "\n\n*Source: Open-Meteo*";
     },
     wikipedia: function (r) { return typeof r === "string" ? r : "**" + r.title + "**\n\n" + r.summary + (r.url ? "\n\n*Source: [Wikipedia](" + r.url + ")*" : ""); },
     portfolio_photos: function (r) { return Array.isArray(r) && r.length ? "Recent photos from Will’s portfolio:\n\n" + r.map(function (p) { return "- **" + (p.title || "Photo") + "**" + (p.description ? " — " + p.description : ""); }).join("\n") + "\n\n*Source: southshore.photo*" : "I couldn’t find any photos right now."; }
   };
   T.direct = function (calls) {
     var ok = (calls || []).filter(function (c) { return c.st === "ok"; }); if (!ok.length || ok.length !== calls.length) return "";
-    var parts = []; for (var i = 0; i < ok.length; i++) { var fn = DIRECT[ok[i].name]; if (!fn) return ""; try { parts.push(fn(ok[i].result)); } catch (e) { return ""; } }
+    var parts = []; for (var i = 0; i < ok.length; i++) { var fn = DIRECT[ok[i].name] || (T.byName(ok[i].name) || {}).direct; if (!fn) return ""; try { parts.push(fn(ok[i].result)); } catch (e) { return ""; } }
     return parts.join("\n\n");
   };
 
@@ -317,8 +384,8 @@
   var META = /\b(what|which|list|show|tell me)\b[^?.!\n]{0,50}\b(tools?|abilities|capabilit\w+|functions|skills)\b|\bwhat can you (do|help)|\bdo you have (any )?(tools|access)\b|\bwhat (do you )?have access to\b|\bwhat are you able to\b/i;
   T.isMeta = function (text) { return META.test(String(text || "")); };
   T.toolsAnswer = function (enabled) {
-    var net = pref("net", false) === true, all = T.tools, on = T.available(enabled), out = [];
-    if (!on.length) return "I don’t have any tools turned on in this chat. Switch some on under **Settings → Agent** and I can calculate, check the time, convert units, look things up and more.";
+    var net = pref("net", true) === true, all = T.tools, on = T.available(enabled), out = [];
+    if (!on.length) return "I don’t have any tools turned on in this chat. Switch some on under **Settings → Agent** and I can calculate, set timers, check dates, look things up and more.";
     out.push("Here’s what I can use in this chat. I’ll pick one automatically when your message needs it:");
     ["local", "site", "app", "web"].forEach(function (g) {
       var list = on.filter(function (t) { return t.group === g; }); if (!list.length) return;
@@ -326,7 +393,7 @@
     });
     var off = all.filter(function (t) { return t.group === "web" && (enabled || []).indexOf(t.name) > -1 && !net; });
     if (off.length) out.push("*Internet tools (" + off.map(function (t) { return t.name; }).join(", ") + ") are enabled for this chat but switched off globally — turn on **Allow internet tools** under Settings → Agent.*");
-    out.push("Try: “what’s 18% of 2340?”, “what time is it in Tokyo?”, “weather in Hammond, Louisiana”.");
+    out.push("Try: “what’s 18% of 2340?”, “weather and golden hour in Hammond, Louisiana”, “set a 12 minute timer”, “define serendipity”.");
     return out.join("\n\n");
   };
 
@@ -341,7 +408,7 @@
       "If the message can be answered from general knowledge or the conversation, choose \"done\". Never call the same tool twice with the same arguments.\n\nTools:\n" +
       tools.map(function (t) { return "- " + sig(t) + " — " + t.description + (t.hint ? " " + t.hint : ""); }).join("\n") +
       "\n\nReply ONLY with JSON. For action \"call\", set \"tool\" and put the arguments as a JSON object written as a string in \"args\", for example {\"action\":\"call\",\"tool\":\"calculator\",\"args\":\"{\\\"expression\\\":\\\"2+2\\\"}\"}. Use {\"action\":\"done\"} when no (more) tools are needed.";
-    var session = null, queue = T.heuristic(o.text, tools.map(function (t) { return t.name; }));
+    var session = null, queue = T.heuristic(o.text, tools.map(function (t) { return t.name; }), { images: (o.images || []).length, files: (o.files || []).length });
     try {
       if (!(queue.length || o.noLLM)) session = await o.create(system);
       for (var step = 0; step < Math.max(steps, queue.length); step++) {
@@ -359,7 +426,7 @@
         call.key = key; calls.push(call); o.onUpdate && o.onUpdate(calls);
         var t0 = performance.now();
         try {
-          var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, tool.timeout || 12000); })]);
+          var res = await Promise.race([Promise.resolve(tool.run(args, { chat: o.chat, signal: o.signal, images: o.images || [], files: o.files || [] })), new Promise(function (_, rej) { setTimeout(function () { rej(new Error("The tool took too long.")); }, tool.timeout || 12000); })]);
           call.result = res; try { call.brief = tool.brief ? tool.brief(res, args) : ""; } catch (e) { call.brief = ""; }
           try { call.view = tool.view ? tool.view(res, args) : null; } catch (e) { call.view = null; }
           call.text = typeof res === "string" ? res : JSON.stringify(res); if (call.text.length > 1400) call.text = call.text.slice(0, 1400) + "…"; call.st = "ok";

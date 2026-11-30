@@ -38,7 +38,7 @@
           stream: true,
           samplingMode: "", topK: null, temperature: null,
           constraint: { mode: "none", text: "", omit: false },
-          tools: { on: false, enabled: ["calculator", "datetime", "convert_units", "about_will", "visitor_info", "search_chats", "chat_stats"], steps: 3 },   // internet tools are never on by default
+          tools: window.NanoTools ? NanoTools.blankSettings() : { on: true, v: 2, enabled: [], seen: [], steps: 3 },   // every tool is on by default, internet tools included
           prefill: ""
         },
         usage: { used: 0, win: 0, eff: 0 },

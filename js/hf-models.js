@@ -46,7 +46,7 @@
   };
   /** How much model a device can safely hold. Phones and low-memory machines get a small budget so a tab is never killed mid-load.
       Returns { level: "ok" | "warn" | "block", why }. The budget counts the weights; the runtime needs roughly the same again. */
-  M.budget = function () { var d = M.device, g = d.memoryGB; return d.mobile ? (g && g <= 2 ? 150e6 : 450e6) : g && g <= 4 ? 600e6 : 1.2e9; };
+  M.budget = function () { var d = M.device, g = d.memoryGB; return d.mobile ? (g && g <= 2 ? 150e6 : 300e6) : g && g <= 4 ? 600e6 : 1.2e9; };
   M.fit = function (model, plan) {
     var b = M.budget(), d = M.device, n = plan.bytes;
     if (model.custom) return d.mobile ? { level: "block", why: "Custom models can’t be size-checked, so they’re off on phones." } : { level: "warn", why: "Size unknown — large models can run out of memory." };

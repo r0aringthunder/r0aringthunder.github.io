@@ -59,7 +59,7 @@
     if (type === "fog") return '<div class="sk-fog"><i></i><i></i><i></i><i></i></div>';
     return cloud;
   }
-  function weather(v) {
+  function weatherCard(v) {
     var n = v.now || {}, type = skyType(v.code), days = v.days || [], lo = Math.min.apply(null, days.map(function (d) { return d.low_f; }).concat([n.temperature_f])), hi = Math.max.apply(null, days.map(function (d) { return d.high_f; }).concat([n.temperature_f])), span = Math.max(1, hi - lo);
     var rows = days.map(function (d, i) {
       var dt = new Date(d.date + "T12:00:00"), name = i === 0 ? "Today" : dt.toLocaleDateString("en-US", { weekday: "short" });
@@ -67,6 +67,13 @@
     }).join("");
     return '<div class="tw tw-wx sky-' + type + (v.day === false ? " night" : "") + '"><div class="tw-wx-top"><div class="tw-sky">' + sky(type, v.day !== false) + '</div><div class="tw-wx-now"><div class="tw-temp">' + count(Math.round(n.temperature_f)) + '<span>°F</span></div><div class="tw-cond">' + esc(n.conditions || "") + "</div><small><i class=\"bi bi-geo-alt-fill\"></i> " + esc(v.place) + '</small></div></div>' +
       '<div class="tw-wx-meta"><span><i class="bi bi-thermometer-half"></i> feels ' + Math.round(n.feels_like_f) + '°</span><span><i class="bi bi-wind"></i> ' + Math.round(n.wind_mph) + ' mph</span><span><i class="bi bi-droplet"></i> ' + (n.precipitation_in || 0) + ' in</span></div><div class="tw-days">' + rows + "</div></div>";
+  }
+
+  /** The weather card, and under it whatever was asked for alongside it (golden hour, air quality, moon & tides), drawn by their own widgets. */
+  UI.sub = {};
+  function weather(v) {
+    var x = v.x || {}, extra = Object.keys(x).map(function (k) { return x[k] && UI.sub[k] ? '<div class="tw-xtra-i">' + UI.sub[k](x[k]) + "</div>" : ""; }).join("");
+    return weatherCard(v) + (extra ? '<div class="tw-xtra">' + extra + "</div>" : "");
   }
 
   /* ---------- wikipedia ---------- */
@@ -114,10 +121,14 @@
       '<div class="tw-tiles"><div><small>tokens used</small>' + count(v.tokens_used || 0) + '</div><div><small>budget</small>' + count(v.token_budget || 0) + '</div><div><small>messages</small>' + count(v.messages || 0) + '</div><div><small>compacted</small>' + count(v.compactions || 0) + "×</div></div></div>";
   }
 
+  UI.esc = esc; UI.num = num; UI.decs = decs; UI.count = count;
+  var RUN = {};
+  /** js/nano-tool-ui-extra.js registers a tool's card (render) and, optionally, its "working…" animation (run). */
+  UI.add = function (name, render, run) { W[name] = render; if (run) RUN[name] = run; };
   var W = { calculator: calc, datetime: clock, convert_units: conv, weather: weather, wikipedia: wiki, portfolio_photos: photos, about_will: about, visitor_info: visitor, search_chats: search, chat_stats: stats };
 
   /* ---------- while it runs ---------- */
-  var RUN = {
+  Object.assign(RUN, {
     calculator: '<div class="tw tw-calc"><div class="tw-lcd"><div class="tw-expr think"><span>calculating</span></div><div class="tw-res"><span class="tw-eq">=</span><b class="blink">…</b></div></div></div>',
     datetime: '<div class="tw tw-clock"><div class="tw-face spin">' + Array.apply(null, Array(12)).map(function (_, i) { return '<i style="--r:' + i * 30 + 'deg"' + (i % 3 === 0 ? ' class="q"' : "") + "></i>"; }).join("") + '<i class="tw-h" style="--a:0deg"></i><i class="tw-m" style="--a:0deg"></i><i class="tw-s" style="--a:0deg"></i><b class="tw-pin"></b></div><div class="tw-digital"><div class="tw-skel"></div><div class="tw-skel s"></div></div></div>',
     convert_units: '<div class="tw tw-conv run"><div class="tw-side"><b>···</b></div><div class="tw-bridge"><i></i><em></em><i class="bi bi-chevron-double-right"></i></div><div class="tw-side to"><b>···</b></div></div>',
@@ -128,7 +139,7 @@
     visitor_info: '<div class="tw tw-vis run"><div class="tw-tiles"><div><div class="tw-skel"></div></div><div><div class="tw-skel"></div></div></div></div>',
     search_chats: '<div class="tw tw-hits run"><div class="tw-hit"><div class="tw-skel w"></div><div class="tw-skel"></div></div><div class="tw-scan"></div></div>',
     chat_stats: '<div class="tw tw-stats run"><div class="tw-gauge"><svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="26"/></svg><b class="blink">…</b></div><div class="tw-tiles"><div><div class="tw-skel"></div></div><div><div class="tw-skel"></div></div></div></div>'
-  };
+  });
 
   /* ---------- a question the tool can't answer by itself ---------- */
   function ask(c) {

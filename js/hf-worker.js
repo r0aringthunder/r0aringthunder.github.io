@@ -18,18 +18,39 @@ self.onmessage = function (e) {
   queue = queue.then(function () { return handle(m); }).catch(function (err) { post(m.id, "error", { name: err && err.name, message: String((err && err.message) || err) }); });
 };
 
-/** Folds the per-file download events into one overall 0..1 figure. */
-function progressor(id) {
-  var files = {};
-  return function (p) {
+/** Folds the per-file download events into one overall 0..1 figure. Throttled (a few updates a second) and never goes backwards:
+    the library fires an event per network chunk, and flooding the page with them is what makes phones stall. */
+function progressor(id, floor) {
+  var files = {}, last = 0, best = 0;
+  function emit(loaded, bytes, total, file, force) {
+    var now = Date.now(); loaded = Math.min(1, Math.max(best, loaded || 0)); best = loaded;
+    if (!force && now - last < 150) return; last = now; post(id, "progress", { loaded: loaded, bytes: bytes, total: total, file: file });
+  }
+  var fn = function (p) {
     if (!p) return;
-    if (p.status === "progress_total" && typeof p.progress === "number") return post(id, "progress", { loaded: p.progress / 100, bytes: p.loaded, total: p.total });
+    if (p.status === "progress_total" && typeof p.progress === "number") return emit(p.progress / 100, p.loaded, p.total);
     if (p.status === "progress" && p.file) {
       files[p.file] = { l: p.loaded || 0, t: p.total || 0 };
       var l = 0, t = 0; for (var k in files) { l += files[k].l; t += files[k].t; }
-      post(id, "progress", { loaded: t ? l / t : 0, bytes: l, total: t, file: p.file });
-    } else if (p.status === "ready" || p.status === "done") post(id, "progress", { status: p.status, file: p.file });
+      emit(t ? l / t : 0, l, t, p.file);
+    }
   };
+  fn.report = emit; return fn;
+}
+
+/* Downloads the big weight file straight into the browser cache as a stream, so it never sits in memory while downloading
+   (the library buffers the whole file, then copies it to cache: about twice the model size at peak). The library then finds it cached. */
+var SUF = { fp32: "", fp16: "_fp16", q8: "_quantized", int8: "_int8", uint8: "_uint8", q4: "_q4", q4f16: "_q4f16", bnb4: "_bnb4" };
+async function prefetch(m, report) {
+  if (!self.caches || SUF[m.dtype] === undefined) return;
+  var url = "https://huggingface.co/" + m.model + "/resolve/main/onnx/model" + SUF[m.dtype] + ".onnx", cache = await caches.open("transformers-cache");
+  if (await cache.match(url)) return;
+  var res; try { res = await fetch(url); } catch (e) { return; }              // offline / blocked: let the library report it properly
+  if (!res.ok || !res.body) return;
+  var total = +res.headers.get("content-length") || +res.headers.get("x-linked-size") || m.bytes || 0, got = 0;
+  var counter = new TransformStream({ transform: function (chunk, ctl) { got += chunk.byteLength; if (total) report(Math.min(0.97, got / total), got, total, "model", false); ctl.enqueue(chunk); } });
+  var headers = new Headers({ "content-type": res.headers.get("content-type") || "application/octet-stream" }); if (total) headers.set("content-length", String(total));
+  await cache.put(url, new Response(res.body.pipeThrough(counter), { status: 200, headers: headers }));
 }
 
 async function handle(m) {
@@ -38,21 +59,26 @@ async function handle(m) {
   if (m.type === "vlm") return vlm(m);
   if (m.type === "count") return count(m);
   if (m.type === "transcribe") return transcribe(m);
-  if (m.type === "unload") { if (m.kind === "llm") { S.llm = null; S.llmKey = ""; } if (m.kind === "asr") { S.asr = null; S.asrKey = ""; } if (m.kind === "vlm") { S.vlm = null; S.vlmProc = null; S.vlmKey = ""; } return post(m.id, "done", {}); }
+  if (m.type === "unload") { if (m.kind === "llm") { await freeLLM(); } if (m.kind === "asr") { S.asr = null; S.asrKey = ""; } if (m.kind === "vlm") { S.vlm = null; S.vlmProc = null; S.vlmKey = ""; } return post(m.id, "done", {}); }
 }
 
+/** Lean runtime settings: less graph optimisation work and no memory pools. Loads faster and peaks lower, at no cost to the answers. */
+var LEAN = { graphOptimizationLevel: "basic", enableCpuMemArena: false, enableMemPattern: false };
+async function freeLLM() { try { if (S.llm && S.llm.dispose) await S.llm.dispose(); } catch (e) {} S.llm = null; S.llmKey = ""; }
+
 async function load(m) {
-  var key = m.kind + "|" + m.model + "|" + m.device + "|" + m.dtype, opts = { dtype: m.dtype, device: m.device, progress_callback: progressor(m.id) };
+  var key = m.kind + "|" + m.model + "|" + m.device + "|" + m.dtype, pg = progressor(m.id), opts = { dtype: m.dtype, device: m.device, progress_callback: pg, session_options: LEAN };
   if (m.kind === "llm") {
-    if (S.llmKey !== key) { S.llm = null; S.llm = await TF.pipeline("text-generation", m.model, opts); S.llmKey = key; }
+    if (S.llmKey !== key) { await freeLLM(); await prefetch(m, pg.report); S.llm = await TF.pipeline("text-generation", m.model, opts); S.llmKey = key; }
   } else if (m.kind === "asr") {
     if (S.asrKey !== key) { S.asr = null; S.asr = await TF.pipeline("automatic-speech-recognition", m.model, opts); S.asrKey = key; }
   } else if (m.kind === "vlm") {
     if (S.vlmKey !== key) {
-      S.vlm = null; S.vlmProc = await TF.AutoProcessor.from_pretrained(m.model, { progress_callback: opts.progress_callback });
-      S.vlm = await TF.AutoModelForVision2Seq.from_pretrained(m.model, { dtype: m.dtype, device: m.device, progress_callback: opts.progress_callback }); S.vlmKey = key;
+      S.vlm = null; S.vlmProc = await TF.AutoProcessor.from_pretrained(m.model, { progress_callback: pg });
+      S.vlm = await TF.AutoModelForVision2Seq.from_pretrained(m.model, { dtype: m.dtype, device: m.device, progress_callback: pg, session_options: LEAN }); S.vlmKey = key;
     }
   }
+  pg.report(1, 0, 0, "", true);
   post(m.id, "ready", { device: m.device, dtype: m.dtype });
 }
 

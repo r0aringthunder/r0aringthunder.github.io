@@ -16,9 +16,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
-<link href="/css/site.css?v=20261129204427" rel="stylesheet">
-<link href="/css/nano.css?v=20261129204427" rel="stylesheet">
-<link href="/css/gemini.css?v=20261129204427" rel="stylesheet"><link href="/css/tools.css?v=20261129204427" rel="stylesheet">
+<link href="/css/site.css?v=20261129224500" rel="stylesheet">
+<link href="/css/nano.css?v=20261129224500" rel="stylesheet">
+<link href="/css/gemini.css?v=20261129224500" rel="stylesheet"><link href="/css/tools.css?v=20261129224500" rel="stylesheet">
 <script>
 !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
 fbq('init','340538219001765');fbq('track','PageView');
@@ -58,7 +58,7 @@ fbq('init','340538219001765');fbq('track','PageView');
   <form class="g-form" id="g-form">
     <div class="g-queue" id="g-queue" hidden></div>
     <div class="g-atts" id="g-atts" hidden></div>
-    <div class="g-box">
+    <div class="g-box"><div class="g-box-prog"><i id="g-box-prog"></i></div>
       <div class="g-sheet" id="g-modelmenu" hidden><div class="g-sheet-bg"></div><div class="g-sheet-card" role="dialog" aria-modal="true" aria-label="Models"></div></div>
       <textarea id="g-input" rows="1" placeholder="Ask anything…  drop, paste or attach images, audio and text files" aria-label="Message"></textarea>
       <div class="g-box-bar">
@@ -142,7 +142,7 @@ fbq('init','340538219001765');fbq('track','PageView');
       <p class="g-set-d">Chrome has no built-in tool calling yet, so this page runs the loop itself: a short helper session picks tools as structured JSON, the page runs them, and the chat answers with the results. A small model sometimes picks the wrong tool — each call is shown above the answer so you can see what happened.</p></section>
     <section class="g-card" id="s-tools-list"></section>
     <section class="g-card"><h3 class="g-ch">Internet</h3>
-      <label class="g-switch"><input type="checkbox" id="s-net"><span class="g-knob"></span><span class="g-sw-t"><b>Allow internet tools</b><small>Off by default. The model itself never goes online</small></span></label>
+      <label class="g-switch"><input type="checkbox" id="s-net"><span class="g-knob"></span><span class="g-sw-t"><b>Allow internet tools</b><small>On by default. The model itself never goes online</small></span></label>
       <p class="g-set-d">With this on, a tool may send <em>its own query</em> (a place name, a search term) to the site shown on the tool. Your messages and chats never leave this device. “Weather here” asks your browser for your location first — you can say no — and sends only rounded coordinates (about 1 km) to Open-Meteo. Every request is listed here.</p>
       <ul id="s-netlog" class="g-netlog"></ul><button class="g-link" id="g-netclear" type="button">clear log</button></section>
   </div>
@@ -164,13 +164,13 @@ document.addEventListener("wdm:lightbox", …)   describe a photo</div></section
   <span>© 2026 Will Mercer · Hammond, LA · made with 💖 by VII</span>
   <span><a href="https://status.wdmvii.com" target="_blank" rel="noopener">status</a> · <a href="https://blog.wdmvii.com" target="_blank" rel="noopener">blog</a> · <a href="https://github.com/r0aringthunder" target="_blank" rel="noopener">github</a> · press <kbd>/</kbd> to search</span>
 </div></footer>
-<script src="/js/site.js?v=20261129204427"></script>
-<script src="/js/gallery.js?v=20261129204427" defer></script>
-<script src="/js/posthog.js?v=20261129204427"></script>
-<script src="/js/gemini-md.js?v=20261129204427" defer></script>
-<script src="/js/hf-models.js?v=20261129204427" defer></script>
-<script src="/js/nano-engine.js?v=20261129204427" defer></script>
-<script src="/js/nano.js?v=20261129204427" defer></script>
-<script src="/js/gemini-store.js?v=20261129204427"></script><script src="/js/nano-media.js?v=20261129204427" defer></script><script src="/js/nano-tools.js?v=20261129204427" defer></script><script src="/js/nano-tool-ui.js?v=20261129204427" defer></script><script src="/js/gemini.js?v=20261129204427" defer></script>
+<script src="/js/site.js?v=20261129224500"></script>
+<script src="/js/gallery.js?v=20261129224500" defer></script>
+<script src="/js/posthog.js?v=20261129224500"></script>
+<script src="/js/gemini-md.js?v=20261129224500" defer></script>
+<script src="/js/hf-models.js?v=20261129224500" defer></script>
+<script src="/js/nano-engine.js?v=20261129224500" defer></script>
+<script src="/js/nano.js?v=20261129224500" defer></script>
+<script src="/js/gemini-store.js?v=20261129224500"></script><script src="/js/nano-media.js?v=20261129224500" defer></script><script src="/js/nano-tools.js?v=20261129224500" defer></script><script src="/js/nano-tool-ui.js?v=20261129224500" defer></script><script src="/js/nano-tools-extra.js?v=20261129224500" defer></script><script src="/js/nano-tool-ui-extra.js?v=20261129224500" defer></script><script src="/js/gemini.js?v=20261129224500" defer></script>
 </body>
 </html>

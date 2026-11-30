@@ -324,5 +324,18 @@ body.g-setup-on .g-log, body.g-setup-on .g-form, body.g-setup-on #g-jump { displ
 .g-banner.setup { flex: 1; margin: 0; padding: 24px; border: 0; border-radius: 0; background: transparent; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
 .g-banner.setup .g-setup { display: grid; justify-items: center; gap: 12px; max-width: 420px; } .g-banner.setup .g-brand-orb { width: 56px; height: 56px; } .g-banner.setup h2 { margin: 4px 0 0; font: 700 22px var(--sans); } .g-banner.setup p { margin: 0; color: var(--muted); line-height: 1.55; }
 .g-banner.setup .btn { min-height: 48px; padding: 0 22px; font-size: 15px; } .g-banner.setup small { color: var(--dim); font-size: 12.5px; }
-.g-banner.setup > div { width: 100%; max-width: 420px; flex: none; }
 @media (max-width: 760px) { .g-banner.setup .btn { width: 100%; justify-content: center; } .g-banner.setup { padding: 20px 18px; } }
+
+.g-spin.big { width: 44px; height: 44px; border-width: 3px; will-change: transform; }
+.g-banner.setup .g-dl { width: min(360px, 100%); max-width: none; margin: 6px 0 0; height: 8px; } .g-banner.setup .g-dl i { transition: width .5s cubic-bezier(.3,.7,.3,1); }
+.g-banner.setup #g-load-t { margin: 8px 0 0; font: 600 18px var(--sans); } .g-banner.setup #g-dl-txt { font-size: 13px; } .g-banner.setup #g-dl-cancel { min-height: 42px; margin-top: 6px; background: transparent; }
+.g-banner.setup > .g-setup { flex: none; align-content: center; width: 100%; max-width: 420px; }
+
+/* queue: centered like the composer */
+.g-form > .g-queue { margin: 0 auto 8px; }
+/* inline model loading: ring on the chip, hairline on the box */
+.g-box { overflow: visible; } .g-box-prog { position: absolute; left: 14px; right: 14px; top: -1px; height: 2px; border-radius: 2px; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .2s; } .g-form.loading .g-box-prog { opacity: 1; }
+.g-box-prog i { display: block; height: 100%; width: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); transition: transform .4s cubic-bezier(.3,.7,.3,1); }
+.g-ring-mini { width: 16px; height: 16px; flex: none; transform: rotate(-90deg); } .g-ring-mini circle { fill: none; stroke-width: 2.4; } .g-ring-mini .bg { stroke: var(--line-2); } .g-ring-mini .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 50.27; stroke-dashoffset: 50.27; transition: stroke-dashoffset .4s cubic-bezier(.3,.7,.3,1); }
+.g-form.loading .g-modelbtn { color: var(--fg); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.g-form.loading .g-send, .g-form.loading #g-send { opacity: .6; }
