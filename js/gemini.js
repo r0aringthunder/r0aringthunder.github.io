@@ -317,9 +317,14 @@
       body.innerHTML = calls + '<div class="g-ans">' + ans + '<span class="g-caret"></span></div>'; if (calls && window.NanoToolUI) NanoToolUI.animate(body); return;
     }
     if (final) {
+      // The tool cards were already drawn (and animated) while the call ran. When they have not changed, keep those very nodes:
+      // rebuilding them here would restart every animation and flash the cards the moment the answer finishes.
+      var keep = calls && $(".g-calls", body); if (keep && keep.dataset.sig !== sigOfCalls(m.tools)) keep = null;
       var meta = [];
       if (m.tokens) meta.push("+" + fmt(m.tokens) + " tok"); if (m.stopped) meta.push("stopped"); if (m.constraint) meta.push(m.constraint);
-      body.innerHTML = html + '<div class="g-tools"><button type="button" class="g-copy-msg"><i class="bi bi-clipboard"></i> copy</button>' + '<button type="button" class="g-regen"><i class="bi bi-arrow-repeat"></i> retry</button>' + (meta.length ? '<span class="g-meta">' + esc(meta.join(" · ")) + "</span>" : "") + "</div>";
+      var tail = ans + '<div class="g-tools"><button type="button" class="g-copy-msg"><i class="bi bi-clipboard"></i> copy</button>' + '<button type="button" class="g-regen"><i class="bi bi-arrow-repeat"></i> retry</button>' + (meta.length ? '<span class="g-meta">' + esc(meta.join(" · ")) + "</span>" : "") + "</div>";
+      if (keep) { body.querySelectorAll(":scope > :not(.g-calls)").forEach(function (n) { n.remove(); }); keep.insertAdjacentHTML("afterend", tail); setTimeout(function () { keep.classList.add("still"); }, 3000); /* once the entrance has played, settle it like a saved chat */ }
+      else body.innerHTML = calls + tail;
     } else body.innerHTML = html + '<span class="g-caret"></span>';
   }
   function renderChat() {

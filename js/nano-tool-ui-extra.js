@@ -93,47 +93,54 @@
     return '<div class="tw tw-exif"><div class="tw-vf">' + img + '<b class="tw-focus"></b><div class="tw-hud">' + hud + '</div></div><div class="tw-exinfo"><b>' + esc(v.cam || "Unknown camera") + "</b><small>" + esc(v.lens || v.file || "") + '</small><div class="tw-chips">' + chips.map(function (c) { return chip(c[0], c[1], c[2]); }).join("") + "</div></div></div>";
   }
 
+  var stat = UI.stat;
+
   /* ---------- golden hour ---------- */
-  function goldenHour(v) {
-    var head = '<div class="tw-xh"><i class="bi bi-sunrise"></i><div><b>Golden hour</b><small>' + esc(v.place) + " · " + esc(v.long) + "</small></div></div>";
-    if (!v.m) return '<div class="tw tw-gh">' + head + '<p class="tw-note">' + (v.polar === "day" ? "The sun doesn’t set here on this date — midnight sun — so there is no golden hour in the usual sense." : "The sun doesn’t rise here on this date — polar night.") + "</p></div>";
-    var m = v.m, pc = function (x) { return (x / 14.4).toFixed(2) + "%"; }, seg = function (cls, a, i) { return a ? '<i class="' + cls + '" style="left:' + pc(a[0]) + ";width:" + pc(a[1] - a[0]) + ';--i:' + i + '"></i>' : ""; };
-    var bar = '<div class="tw-bar"><i class="day" style="left:' + pc(m.rise) + ";width:" + pc(m.set - m.rise) + '"></i>' + seg("blue", m.bAm, 0) + seg("gold", m.gAm, 1) + seg("gold", m.gPm, 2) + seg("blue", m.bPm, 3) +
-      '<b class="mk" style="left:' + pc(m.rise) + '"><i class="bi bi-arrow-up"></i></b><b class="mk" style="left:' + pc(m.set) + '"><i class="bi bi-arrow-down"></i></b>' + (v.isNow != null ? '<u class="now" style="left:' + pc(v.isNow) + '" title="now"></u>' : "") + '</div><div class="tw-ticks"><span>12 AM</span><span>6 AM</span><span>noon</span><span>6 PM</span><span>12 AM</span></div>';
-    function row(cls, name, t) { return t ? '<div class="tw-gr ' + cls + '"><i></i><span>' + name + "</span><b>" + esc(t) + "</b></div>" : ""; }
-    return '<div class="tw tw-gh">' + head + bar + '<div class="tw-grid">' + row("sun", "Sunrise", v.t.rise) + row("sun", "Sunset", v.t.set) + row("gold", "Golden · AM", v.t.gAm) + row("gold", "Golden · PM", v.t.gPm) + row("blue", "Blue · AM", v.t.bAm) + row("blue", "Blue · PM", v.t.bPm) + row("day", "Solar noon", v.t.noon) + row("day", "Daylight", v.len) + "</div></div>";
+  function goldenHour(v, inl) {
+    var sub = inl ? v.long : v.place + " · " + v.long;
+    if (!v.m) return UI.sec("tw-gh", "sunrise", "Golden hour", sub, '<p class="tw-note">' + (v.polar === "day" ? "The sun doesn’t set here on this date — midnight sun — so there is no golden hour in the usual sense." : "The sun doesn’t rise here on this date — polar night.") + "</p>");
+    var m = v.m, pc = function (x) { return Math.max(0, Math.min(100, x / 14.4)).toFixed(2) + "%"; };
+    var seg = function (cls, a, i) { return a ? '<i class="' + cls + '" style="left:' + pc(a[0]) + ";width:" + (Math.max(0, a[1] - a[0]) / 14.4).toFixed(2) + '%;--i:' + i + '"></i>' : ""; };
+    var track = '<div class="tw-tl"><div class="tw-tl-track"><i class="day" style="left:' + pc(m.rise) + ";width:" + ((m.set - m.rise) / 14.4).toFixed(2) + '%"></i>' + seg("blue", m.bAm, 1) + seg("gold", m.gAm, 2) + seg("gold", m.gPm, 3) + seg("blue", m.bPm, 4) +
+      (v.isNow != null ? '<u class="now" style="left:' + pc(v.isNow) + '" title="now"></u>' : "") + '</div><div class="tw-tl-ticks"><span>12a</span><span>6a</span><span>noon</span><span>6p</span><span>12a</span></div></div>';
+    var big = '<div class="tw-sstats">' + stat("Sunrise", esc(v.t.rise)) + stat("Solar noon", esc(v.t.noon)) + stat("Sunset", esc(v.t.set)) + stat("Daylight", esc(v.len)) + "</div>";
+    function cell(cls, name, t) { return t ? '<div class="tw-hr ' + cls + '"><small><i></i>' + name + "</small><b>" + esc(t) + "</b></div>" : ""; }
+    var hrs = cell("gold", "Golden · AM", v.t.gAm) + cell("gold", "Golden · PM", v.t.gPm) + cell("blue", "Blue · AM", v.t.bAm) + cell("blue", "Blue · PM", v.t.bPm);
+    return UI.sec("tw-gh", "sunrise", "Golden hour", sub, track + big + (hrs ? '<div class="tw-hrs">' + hrs + "</div>" : ""));
   }
 
   /* ---------- moon & tides ---------- */
   function moonSvg(p, north) {
     var r = 40, rx = Math.abs(Math.cos(2 * Math.PI * p)) * r, waxing = p < .5, crescent = p < .25 || p > .75, ts = waxing ? (crescent ? 0 : 1) : (crescent ? 1 : 0);
-    return '<svg class="tw-moonsvg" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" class="dk"/><path class="lit" d="M50,10 A40,40 0 0 ' + (waxing ? 1 : 0) + " 50,90 A" + rx.toFixed(2) + ",40 0 0 " + ts + ' 50,10 Z"' + (north ? "" : ' transform="rotate(180 50 50)"') + "/></svg>";
+    return '<svg class="tw-moonsvg" viewBox="0 0 100 100" aria-hidden="true"><defs><radialGradient id="mg" cx="38%" cy="34%" r="75%"><stop offset="0" stop-color="#fffdf2"/><stop offset="1" stop-color="#d9d2b4"/></radialGradient></defs><circle cx="50" cy="50" r="40" class="dk"/><path class="lit" d="M50,10 A40,40 0 0 ' + (waxing ? 1 : 0) + " 50,90 A" + rx.toFixed(2) + ",40 0 0 " + ts + ' 50,10 Z"' + (north ? "" : ' transform="rotate(180 50 50)"') + "/></svg>";
   }
-  function tideWave(ex) {
-    var pts = ex.map(function (e) { return [e.m / 1440 * 200, e.ft]; }), lo = Math.min.apply(null, pts.map(function (p) { return p[1]; })), hi = Math.max.apply(null, pts.map(function (p) { return p[1]; })), sp = hi - lo || 1, y = function (f) { return 8 + (1 - (f - lo) / sp) * 34; };
-    var d = "", all = [[0, null]].concat(pts, [[200, null]]);
-    var first = pts[0], last = pts[pts.length - 1];
-    var seq = [{ x: first[0] - 80, y: y(first[1] === hi ? lo : hi) }].concat(pts.map(function (p) { return { x: p[0], y: y(p[1]) }; }), [{ x: last[0] + 80, y: y(last[1] === hi ? lo : hi) }]);
-    for (var i = 0; i < seq.length - 1; i++) for (var s = 0; s <= 12; s++) { var t = s / 12, e = (1 - Math.cos(Math.PI * t)) / 2, X = seq[i].x + (seq[i + 1].x - seq[i].x) * t, Y = seq[i].y + (seq[i + 1].y - seq[i].y) * e; d += (d ? "L" : "M") + X.toFixed(1) + "," + Y.toFixed(1); }
-    return '<svg class="tw-wave" viewBox="0 0 200 50" preserveAspectRatio="none" aria-hidden="true"><path d="' + d + '"/></svg>';
+  /** Sea level over the day as a soft area chart; the highs and lows sit on it as dots (HTML, so they stay round when the chart stretches). */
+  function tideChart(ex) {
+    var pts = ex.map(function (e) { return { x: e.m / 1440 * 200, f: e.ft, hi: e.hi }; }), fs = pts.map(function (p) { return p.f; }), lo = Math.min.apply(null, fs), hi = Math.max.apply(null, fs), sp = hi - lo || 1, H = 56, y = function (f) { return 8 + (1 - (f - lo) / sp) * (H - 20); };
+    var first = pts[0], last = pts[pts.length - 1], seq = [{ x: first.x - 80, y: y(first.hi ? lo : hi) }].concat(pts.map(function (p) { return { x: p.x, y: y(p.f) }; }), [{ x: last.x + 80, y: y(last.hi ? lo : hi) }]), d = "", i, s;
+    for (i = 0; i < seq.length - 1; i++) for (s = 0; s <= 14; s++) { var t = s / 14, e = (1 - Math.cos(Math.PI * t)) / 2; d += (d ? "L" : "M") + (seq[i].x + (seq[i + 1].x - seq[i].x) * t).toFixed(1) + "," + (seq[i].y + (seq[i + 1].y - seq[i].y) * e).toFixed(1); }
+    var dots = pts.map(function (p, k) { return '<i class="' + (p.hi ? "hi" : "lo") + '" style="left:' + (p.x / 2).toFixed(2) + "%;top:" + (y(p.f) / H * 100).toFixed(2) + "%;--i:" + k + '"></i>'; }).join("");
+    return '<div class="tw-tide"><div class="tw-tide-plot"><svg viewBox="0 0 200 ' + H + '" preserveAspectRatio="none" aria-hidden="true"><path class="fill" d="' + d + "L280," + H + "L-80," + H + 'Z"/><path class="ln" d="' + d + '"/></svg>' + dots + '</div><div class="tw-tl-ticks"><span>12a</span><span>6a</span><span>noon</span><span>6p</span><span>12a</span></div></div>';
   }
-  function moon(v) {
-    var name = String(v.name).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }), tides = v.tides ? '<div class="tw-tides">' + tideWave(v.tides) + v.tides.map(function (e) { return '<span class="' + (e.hi ? "hi" : "lo") + '"><i class="bi bi-arrow-' + (e.hi ? "up" : "down") + '"></i>' + (e.hi ? "High " : "Low ") + esc(e.t) + "<em>" + (e.ft > 0 ? "+" : "") + e.ft + " ft</em></span>"; }).join("") + "</div>" : '<p class="tw-note"><i class="bi bi-water"></i> ' + esc(v.tideNote || "") + "</p>";
-    return '<div class="tw tw-moon"><div class="tw-xh"><i class="bi bi-moon-stars"></i><div><b>Moon' + (v.tides ? " &amp; tides" : "") + "</b><small>" + esc(v.place) + " · " + esc(v.long) + '</small></div></div><div class="tw-mtop">' + moonSvg(v.phase, v.north) + '<div class="tw-minfo"><b>' + esc(name) + "</b><small>" + count(v.lit) + "% lit · day " + Math.round(v.age) + " of 29.5</small><div class=\"tw-chips\"><span><i class=\"bi bi-brightness-high\"></i> full " + esc(v.full || "—") + '</span><span><i class="bi bi-circle-fill"></i> new ' + esc(v.nw || "—") + "</span></div></div></div>" + tides + "</div>";
+  function moon(v, inl) {
+    var name = String(v.name).replace(/\b[a-z]/g, function (c) { return c.toUpperCase(); }), label = v.tides ? "Moon &amp; tides" : "Moon", sub = inl ? v.long : v.place + " · " + v.long;
+    var cycle = '<div class="tw-cyc" title="Day ' + Math.round(v.age) + ' of 29.5"><i style="--p:' + Math.max(0, Math.min(100, v.age / 29.53 * 100)).toFixed(1) + '%"></i></div>';
+    var top = '<div class="tw-mtop">' + moonSvg(v.phase, v.north) + '<div class="tw-minfo"><b>' + esc(name) + "</b><small>" + count(v.lit) + "% lit · day " + Math.round(v.age) + " of 29.5</small>" + cycle + '</div></div><div class="tw-sstats tw-mnext">' + stat("Next full", esc(v.full || "—")) + stat("Next new", esc(v.nw || "—")) + "</div>";
+    var tides = v.tides ? tideChart(v.tides) + '<div class="tw-hrs tw-tlist">' + v.tides.map(function (e) { return '<div class="tw-hr ' + (e.hi ? "hi" : "lo") + '"><small><i class="bi bi-arrow-' + (e.hi ? "up" : "down") + '"></i>' + (e.hi ? "High" : "Low") + "</small><b>" + esc(e.t) + "<em>" + (e.ft > 0 ? "+" : "") + e.ft + " ft</em></b></div>"; }).join("") + "</div>" : '<p class="tw-note"><i class="bi bi-water"></i> ' + esc(v.tideNote || "") + "</p>";
+    return UI.sec("tw-moon", "moon-stars", label, sub, top + tides);
   }
 
   /* ---------- air quality ---------- */
   var AQC = ["#3bb273", "#e8c53a", "#f08c3b", "#e5484d", "#9b5de5", "#8c2f4a"], AQLO = [0, 50, 100, 150, 200, 300, 500];
-  function aqPos(aqi) { var l = 5; for (var i = 0; i < 6; i++) if (aqi <= AQLO[i + 1]) { l = i; break; } return Math.min(1, (l + Math.min(1, (aqi - AQLO[l]) / (AQLO[l + 1] - AQLO[l]))) / 6); }
-  function airQuality(v) {
-    var segs = "", i, R = 78;
-    for (i = 0; i < 6; i++) { var a0 = Math.PI * (1 - i / 6) - .025, a1 = Math.PI * (1 - (i + 1) / 6) + .025; segs += '<path d="M' + (100 + R * Math.cos(a0)).toFixed(1) + "," + (100 - R * Math.sin(a0)).toFixed(1) + " A" + R + "," + R + " 0 0 1 " + (100 + R * Math.cos(a1)).toFixed(1) + "," + (100 - R * Math.sin(a1)).toFixed(1) + '" stroke="' + AQC[i] + '"/>'; }
-    var ang = (aqPos(v.aqi) * 180 - 90).toFixed(1), col = AQC[Math.min(5, v.level)];
-    var tiles = [["PM2.5", v.pm25], ["PM10", v.pm10], ["Ozone", v.o3], ["NO₂", v.no2]].filter(function (x) { return x[1] != null; }).map(function (x) { return "<div><small>" + x[0] + "</small><b>" + Math.round(x[1] * 10) / 10 + "</b><em>µg/m³</em></div>"; }).join("");
-    var bars = (v.next || []).map(function (a, k) { if (a == null) return ""; var lv = 5; for (var j = 0; j < 6; j++) if (a <= AQLO[j + 1]) { lv = j; break; } return '<i style="--h:' + Math.max(8, Math.min(100, a / 1.5)) + "%;--c:" + AQC[lv] + ";--i:" + k + '" title="' + esc(a) + '"></i>'; }).join("");
-    return '<div class="tw tw-aq"><div class="tw-xh"><i class="bi bi-wind"></i><div><b>Air quality</b><small>' + esc(v.place) + '</small></div></div><div class="tw-aqtop"><div class="tw-gauge2"><svg viewBox="0 0 200 112" aria-hidden="true">' + segs + '<g class="tw-needle" style="--a:' + ang + 'deg"><line x1="100" y1="100" x2="100" y2="34"/><circle cx="100" cy="100" r="6"/></g></svg><div class="tw-aqv" style="color:' + col + '">' + count(v.aqi) + "<small>US AQI</small></div></div>" +
-      '<div class="tw-aqinfo"><b style="color:' + col + '">' + esc(v.cat) + "</b><p>" + esc(v.advice) + "</p>" + (v.main ? '<span class="tw-ch"><i class="bi bi-exclamation-circle"></i>mostly ' + esc(v.main) + "</span>" : "") + "</div></div>" +
-      '<div class="tw-tiles tw-aqt">' + tiles + "</div>" + (bars ? '<div class="tw-aqbars" title="Next 24 hours"><div>' + bars + "</div><small><span>now</span><span>+12 h</span><span>+24 h</span></small></div>" : "") + "</div>";
+  function aqLevel(a) { for (var j = 0; j < 6; j++) if (a <= AQLO[j + 1]) return j; return 5; }
+  function aqPos(aqi) { var l = aqLevel(aqi); return Math.min(1, (l + Math.min(1, (aqi - AQLO[l]) / (AQLO[l + 1] - AQLO[l]))) / 6); }
+  function airQuality(v, inl) {
+    var col = AQC[Math.min(5, v.level)], pos = (aqPos(v.aqi) * 100).toFixed(1);
+    var spec = '<div class="tw-spec"><div class="tw-spec-bar">' + AQC.map(function (c, i) { return '<i style="--c:' + c + ";--i:" + i + '"></i>'; }).join("") + '</div><b class="mark" style="--p:' + pos + "%;--c:" + col + '"></b><div class="tw-spec-l"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span><span>300+</span></div></div>';
+    var gases = [["PM2.5", v.pm25], ["PM10", v.pm10], ["Ozone", v.o3], ["NO₂", v.no2]].filter(function (x) { return x[1] != null; }).map(function (x) { return stat(x[0], Math.round(x[1] * 10) / 10 + "<em> µg/m³</em>"); }).join("");
+    var nx = (v.next || []), bars = nx.map(function (a, k) { return a == null ? "" : '<i style="--h:' + Math.max(8, Math.min(100, a / 1.5)) + "%;--c:" + AQC[aqLevel(a)] + ";--i:" + k + '"' + (k === (v.peakAt != null ? v.peakAt : 0) ? ' class="now"' : "") + ' title="' + esc(a) + '"></i>'; }).join("");
+    var head = '<div class="tw-aqhead"><div class="tw-aqv" style="color:' + col + '">' + count(v.aqi) + "<small>US AQI</small></div><div><b style=\"color:" + col + '">' + esc(v.cat) + "</b><p>" + esc(v.advice) + "</p>" + (v.main ? '<span class="tw-ch"><i class="bi bi-exclamation-circle"></i>mostly ' + esc(v.main) + "</span>" : "") + "</div></div>";
+    return UI.sec("tw-aq", "wind", "Air quality", v.peak ? (inl ? "Forecast · daily peak" : v.place + " · " + v.long + " · peak") : inl ? "US AQI" : v.place, head + spec + (gases ? '<div class="tw-sstats tw-gas">' + gases + "</div>" : "") + (bars ? '<div class="tw-fc"><div class="tw-fc-bars">' + bars + '</div><div class="tw-tl-ticks">' + (v.peak ? "<span>12a</span><span>noon</span><span>11p</span>" : "<span>now</span><span>+12 h</span><span>+24 h</span>") + '</div></div>' : ""));
   }
   UI.sub.golden_hour = goldenHour; UI.sub.air_quality = airQuality; UI.sub.sun_moon = moon;
 
@@ -185,9 +192,9 @@
   UI.add("text_stats", textStats, skel("tw-ts", 3));
   UI.add("date_math", dateMath, skel("tw-dm", 2));
   UI.add("exif_peek", exif, '<div class="tw tw-exif run"><div class="tw-vf"><i class="bi bi-camera2 big"></i><b class="tw-focus"></b></div><div class="tw-exinfo"><div class="tw-skel w"></div><div class="tw-skel s"></div></div></div>');
-  UI.add("golden_hour", goldenHour, skel("tw-gh", 3));
-  UI.add("sun_moon", moon, skel("tw-moon", 3));
-  UI.add("air_quality", airQuality, skel("tw-aq", 3));
+  UI.add("golden_hour", UI.card(goldenHour), '<div class="tw tw-card run"><div class="tw-skel w"></div><div class="tw-skel s"></div><div class="tw-skel"></div></div>');
+  UI.add("sun_moon", UI.card(moon), '<div class="tw tw-card run"><div class="tw-skel w"></div><div class="tw-skel s"></div><div class="tw-skel"></div></div>');
+  UI.add("air_quality", UI.card(airQuality), '<div class="tw tw-card run"><div class="tw-skel w"></div><div class="tw-skel s"></div><div class="tw-skel"></div></div>');
   UI.add("site_search", siteSearch, '<div class="tw tw-hits run"><div class="tw-hit"><div class="tw-skel w"></div><div class="tw-skel"></div></div><div class="tw-scan"></div></div>');
   UI.add("resume_query", resume, skel("tw-resume", 3));
   UI.add("open_page", openPage);

@@ -172,14 +172,32 @@
   var AQ_BANDS = [[50, "Good", "Air quality is satisfactory; little or no risk."], [100, "Moderate", "Acceptable, though unusually sensitive people may notice effects."], [150, "Unhealthy for sensitive groups", "People with lung or heart disease, older adults and children should limit long outdoor exertion."],
     [200, "Unhealthy", "Everyone may begin to feel effects; sensitive groups more serious ones. Cut back on strenuous outdoor activity."], [300, "Very unhealthy", "Health alert: everyone may experience serious effects. Stay indoors if you can."], [9999, "Hazardous", "Emergency conditions. Avoid outdoor activity."]];
   function aqBand(v) { for (var i = 0; i < AQ_BANDS.length; i++) if (v <= AQ_BANDS[i][0]) return { level: i, name: AQ_BANDS[i][1], advice: AQ_BANDS[i][2] }; return { level: 5, name: AQ_BANDS[5][1], advice: AQ_BANDS[5][2] }; }
+  /** Day facts shared with the weather tool: the date as the visitor said it, in the place's own time zone, and how far away it is. */
+  T.dayInfo = function (pl, date) { var dd = dayOf(pl, { date: date }); return { day: dd.day, today: dd.today, iso: iso(dd.day), long: longDate(dd.day), offset: Math.round((U(dd.day) - U(dd.today)) / DAY) }; };
   T.extra.air_quality = async function (pl, o, ctx) {
-    var j = await net("open-meteo.com", "air quality for " + (pl.label || "your location (rounded to ~1 km)"), "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + pl.lat + "&longitude=" + pl.lon + "&current=us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,sulphur_dioxide,carbon_monoxide,us_aqi_pm2_5,us_aqi_pm10,us_aqi_ozone,us_aqi_nitrogen_dioxide,us_aqi_sulphur_dioxide,us_aqi_carbon_monoxide&hourly=us_aqi&forecast_days=2&timezone=auto", ctx && ctx.signal);
-    var c = j.current || {}; if (c.us_aqi == null) throw new Error("No air-quality data for this place.");
+    var di = o && o.date ? T.dayInfo(pl, o.date) : null, off = di ? di.offset : 0;
+    if (off < 0) throw new Error("Past air quality isn’t available — only today and the next few days.");
+    if (off > 5) throw new Error("The air-quality outlook only reaches about 5 days ahead, and that date is " + off + " days away.");
+    var hv = "us_aqi,pm2_5,pm10,ozone,nitrogen_dioxide,us_aqi_pm2_5,us_aqi_pm10,us_aqi_ozone,us_aqi_nitrogen_dioxide,us_aqi_sulphur_dioxide,us_aqi_carbon_monoxide";
+    var j = await net("open-meteo.com", "air quality for " + (pl.label || "your location (rounded to ~1 km)"), "https://air-quality-api.open-meteo.com/v1/air-quality?latitude=" + pl.lat + "&longitude=" + pl.lon + "&current=" + hv + "&hourly=" + hv + "&forecast_days=" + Math.max(2, off + 1) + "&timezone=auto", ctx && ctx.signal);
+    var c = j.current || {}, h = j.hourly || {}, peakAt = null, next;
+    if (off > 0) {   // a later day: its worst hour is the headline, and the bars are that whole day
+      var idx = []; (h.time || []).forEach(function (t, i) { if (String(t).slice(0, 10) === di.iso) idx.push(i); });
+      if (!idx.length) throw new Error("No air-quality forecast for that day yet.");
+      var pk = idx[0]; idx.forEach(function (i) { if ((h.us_aqi[i] == null ? -1 : h.us_aqi[i]) > (h.us_aqi[pk] == null ? -1 : h.us_aqi[pk])) pk = i; });
+      if (h.us_aqi[pk] == null) throw new Error("No air-quality forecast for that day yet.");
+      c = {}; Object.keys(h).forEach(function (k) { if (k !== "time") c[k] = h[k][pk]; });
+      next = idx.map(function (i) { return h.us_aqi[i] == null ? null : Math.round(h.us_aqi[i]); }); peakAt = idx.indexOf(pk);
+    } else {
+      if (c.us_aqi == null) throw new Error("No air-quality data for this place.");
+      var i0 = Math.max(0, (h.time || []).indexOf(c.time)); next = (h.us_aqi || []).slice(i0, i0 + 24).map(function (v) { return v == null ? null : Math.round(v); });
+    }
     var band = aqBand(c.us_aqi), subs = { "PM2.5": c.us_aqi_pm2_5, PM10: c.us_aqi_pm10, ozone: c.us_aqi_ozone, "nitrogen dioxide": c.us_aqi_nitrogen_dioxide, "sulphur dioxide": c.us_aqi_sulphur_dioxide, "carbon monoxide": c.us_aqi_carbon_monoxide }, main = null;
     Object.keys(subs).forEach(function (k) { if (subs[k] != null && (main === null || subs[k] > subs[main])) main = k; });
-    var h = j.hourly || {}, i0 = Math.max(0, (h.time || []).indexOf(c.time)), next = (h.us_aqi || []).slice(i0, i0 + 24).map(function (v) { return v == null ? null : Math.round(v); });
     var view = { place: pl.label || "Near you", aqi: Math.round(c.us_aqi), level: band.level, cat: band.name, advice: band.advice, main: main, pm25: c.pm2_5, pm10: c.pm10, o3: c.ozone, no2: c.nitrogen_dioxide, so2: c.sulphur_dioxide, co: c.carbon_monoxide, next: next, time: c.time };
-    return { text: { place: view.place, us_aqi: view.aqi, category: band.name, advice: band.advice, main_pollutant: main, pm2_5_ugm3: c.pm2_5, pm10_ugm3: c.pm10, ozone_ugm3: c.ozone }, view: view };
+    var text = { place: view.place, us_aqi: view.aqi, category: band.name, advice: band.advice, main_pollutant: main, pm2_5_ugm3: c.pm2_5, pm10_ugm3: c.pm10, ozone_ugm3: c.ozone };
+    if (off > 0) { view.peak = true; view.peakAt = peakAt; view.long = di.long; text.for_date = di.iso; text.note = "forecast daily peak, not a current reading"; }
+    return { text: text, view: view };
   };
 
   T.extra.sun_moon = async function (pl, o, ctx) {
@@ -398,7 +416,7 @@
     direct: function (r) {
       if (r.result) return "**" + r.long + "** + " + r.added + " = **" + r.result.long + "**.";
       if (r.other) return "From **" + r.long + "** to **" + r.other.long + "** is **" + plural(Math.abs(r.days_between), "day") + "** (" + r.weeks_between + " weeks)" + (r.days_between < 0 ? ", counting backwards." : ".");
-      return "**" + r.long + "** — " + r.relative + + ". Day " + r.day_of_year + " of the year, week " + r.iso_week + ".";
+      return "**" + r.long + "** — " + r.relative + ". Day " + r.day_of_year + " of the year, week " + r.iso_week + ".";
     } });
 
   /* =====================================================================================================

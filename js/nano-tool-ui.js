@@ -59,21 +59,37 @@
     if (type === "fog") return '<div class="sk-fog"><i></i><i></i><i></i><i></i></div>';
     return cloud;
   }
+  /** One section of a "day" card: a small label row (what it is, where and when), then its body. Weather draws the
+      sections it was asked for inside its own card; a tool called on its own wraps one in a card of its own (UI.card). */
+  function sec(cls, icon, label, sub, body) {
+    return '<section class="tw-sec ' + cls + '"><header class="tw-sh"><span><i class="bi bi-' + icon + '"></i>' + label + "</span><small>" + esc(sub) + "</small></header>" + body + "</section>";
+  }
+  UI.sec = sec;
+  UI.card = function (render) { return function (v, c) { return '<div class="tw tw-card">' + render(v, false) + "</div>"; }; };
+  function stat(label, val) { return "<div><small>" + label + "</small><b>" + val + "</b></div>"; }
+  UI.stat = stat;
+
   function weatherCard(v) {
-    var n = v.now || {}, type = skyType(v.code), days = v.days || [], lo = Math.min.apply(null, days.map(function (d) { return d.low_f; }).concat([n.temperature_f])), hi = Math.max.apply(null, days.map(function (d) { return d.high_f; }).concat([n.temperature_f])), span = Math.max(1, hi - lo);
+    var n = v.now || {}, type = skyType(v.code), days = v.days || [], night = v.day === false, cur = Math.round(n.temperature_f);
+    var lo = Math.min.apply(null, days.map(function (d) { return d.low_f; }).concat([n.temperature_f])), hi = Math.max.apply(null, days.map(function (d) { return d.high_f; }).concat([n.temperature_f])), span = Math.max(1, hi - lo);
     var rows = days.map(function (d, i) {
-      var dt = new Date(d.date + "T12:00:00"), name = i === 0 ? "Today" : dt.toLocaleDateString("en-US", { weekday: "short" });
-      return '<div class="tw-day" style="--i:' + i + '"><small>' + name + '</small><div class="tw-range"><i style="--l:' + ((d.low_f - lo) / span * 100) + "%;--w:" + (Math.max(6, (d.high_f - d.low_f) / span * 100)) + '%"></i></div><span>' + Math.round(d.high_f) + "°<em>" + Math.round(d.low_f) + "°</em></span><u><i class=\"bi bi-droplet-fill\"></i> " + (d.rain_chance_pct == null ? "–" : d.rain_chance_pct + "%") + "</u></div>";
+      var dt = new Date(d.date + "T12:00:00"), name = i === 0 && !v.ahead ? "Today" : dt.toLocaleDateString("en-US", { weekday: "short" }), l = (d.low_f - lo) / span * 100, w = Math.max(5, (d.high_f - d.low_f) / span * 100);
+      var dot = i === 0 && !v.ahead && isFinite(n.temperature_f) ? '<u style="--p:' + Math.max(0, Math.min(100, (n.temperature_f - d.low_f) / Math.max(1, d.high_f - d.low_f) * 100)).toFixed(1) + '%"></u>' : "";
+      return '<div class="tw-wd" style="--i:' + i + '"><span class="n">' + name + '</span><span class="r">' + (d.rain_chance_pct ? '<i class="bi bi-droplet-fill"></i>' + d.rain_chance_pct + "%" : "") + '</span><em>' + Math.round(d.low_f) + '°</em><div class="tr"><i style="--l:' + l.toFixed(1) + "%;--w:" + w.toFixed(1) + '%">' + dot + "</i></div><b>" + Math.round(d.high_f) + "°</b></div>";
     }).join("");
-    return '<div class="tw tw-wx sky-' + type + (v.day === false ? " night" : "") + '"><div class="tw-wx-top"><div class="tw-sky">' + sky(type, v.day !== false) + '</div><div class="tw-wx-now"><div class="tw-temp">' + count(Math.round(n.temperature_f)) + '<span>°F</span></div><div class="tw-cond">' + esc(n.conditions || "") + "</div><small><i class=\"bi bi-geo-alt-fill\"></i> " + esc(v.place) + '</small></div></div>' +
-      '<div class="tw-wx-meta"><span><i class="bi bi-thermometer-half"></i> feels ' + Math.round(n.feels_like_f) + '°</span><span><i class="bi bi-wind"></i> ' + Math.round(n.wind_mph) + ' mph</span><span><i class="bi bi-droplet"></i> ' + (n.precipitation_in || 0) + ' in</span></div><div class="tw-days">' + rows + "</div></div>";
+    var when = v.when ? '<small class="tw-when"><i class="bi bi-calendar-event"></i> ' + esc(v.when.replace(/, \d{4}$/, "")) + (v.ahead > 0 ? " · " + (v.ahead === 1 ? "tomorrow" : "in " + v.ahead + " days") : "") + "</small>" : "";
+    if (v.note) return '<section class="tw-wmain"><div class="tw-wnow"><small class="tw-place"><i class="bi bi-geo-alt-fill"></i> ' + esc(v.place) + "</small>" + when + '<p class="tw-note"><i class="bi bi-hourglass-split"></i>' + esc(v.note) + "</p></div></section>";
+    var low = v.ahead > 0 && n.low_f != null ? " · low " + Math.round(n.low_f) + "°" : "";
+    return '<section class="tw-wmain"><div class="tw-wnow"><small class="tw-place"><i class="bi bi-geo-alt-fill"></i> ' + esc(v.place) + "</small>" + when + '<div class="tw-temp">' + count(cur) + '<span>°F</span></div><div class="tw-cond">' + esc(n.conditions || "") + low + '</div></div><div class="tw-sky">' + sky(type, !night) + "</div></section>" +
+      '<section class="tw-wstats">' + stat(v.ahead > 0 ? "Feels up to" : "Feels like", Math.round(n.feels_like_f) + "°") + stat(v.ahead > 0 ? "Wind up to" : "Wind", Math.round(n.wind_mph) + '<em> mph</em>') + stat("Precip", (n.precipitation_in || 0) + "<em> in</em>") + "</section>" +
+      (rows ? '<section class="tw-wdays">' + rows + "</section>" : "");
   }
 
-  /** The weather card, and under it whatever was asked for alongside it (golden hour, air quality, moon & tides), drawn by their own widgets. */
+  /** The weather card, and inside it whatever was asked for alongside it (golden hour, air quality, moon & tides), each drawn by its own renderer. */
   UI.sub = {};
   function weather(v) {
-    var x = v.x || {}, extra = Object.keys(x).map(function (k) { return x[k] && UI.sub[k] ? '<div class="tw-xtra-i">' + UI.sub[k](x[k]) + "</div>" : ""; }).join("");
-    return weatherCard(v) + (extra ? '<div class="tw-xtra">' + extra + "</div>" : "");
+    var x = v.x || {}, extra = Object.keys(x).map(function (k) { return x[k] && UI.sub[k] ? UI.sub[k](x[k], true) : ""; }).join("");
+    return '<div class="tw tw-wx sky-' + skyType(v.code) + (v.day === false ? " night" : "") + '">' + weatherCard(v) + extra + "</div>";
   }
 
   /* ---------- wikipedia ---------- */
@@ -132,7 +148,7 @@
     calculator: '<div class="tw tw-calc"><div class="tw-lcd"><div class="tw-expr think"><span>calculating</span></div><div class="tw-res"><span class="tw-eq">=</span><b class="blink">…</b></div></div></div>',
     datetime: '<div class="tw tw-clock"><div class="tw-face spin">' + Array.apply(null, Array(12)).map(function (_, i) { return '<i style="--r:' + i * 30 + 'deg"' + (i % 3 === 0 ? ' class="q"' : "") + "></i>"; }).join("") + '<i class="tw-h" style="--a:0deg"></i><i class="tw-m" style="--a:0deg"></i><i class="tw-s" style="--a:0deg"></i><b class="tw-pin"></b></div><div class="tw-digital"><div class="tw-skel"></div><div class="tw-skel s"></div></div></div>',
     convert_units: '<div class="tw tw-conv run"><div class="tw-side"><b>···</b></div><div class="tw-bridge"><i></i><em></em><i class="bi bi-chevron-double-right"></i></div><div class="tw-side to"><b>···</b></div></div>',
-    weather: '<div class="tw tw-wx sky-cloud run"><div class="tw-wx-top"><div class="tw-sky"><div class="sk-cloud"><i></i><i></i><i></i></div></div><div class="tw-wx-now"><div class="tw-skel w"></div><div class="tw-skel s"></div></div></div></div>',
+    weather: '<div class="tw tw-wx sky-cloud run"><section class="tw-wmain"><div class="tw-wnow"><div class="tw-skel s"></div><div class="tw-skel w"></div><div class="tw-skel s"></div></div><div class="tw-sky"><div class="sk-cloud"><i></i><i></i><i></i></div></div></section></div>',
     wikipedia: '<div class="tw tw-wiki run"><div class="tw-thumb tw-w spin"><i class="bi bi-globe2"></i></div><div class="tw-wbody"><div class="tw-skel w"></div><div class="tw-skel"></div><div class="tw-skel"></div><div class="tw-skel s"></div></div></div>',
     portfolio_photos: '<div class="tw tw-film run">' + [0, 1, 2].map(function (i) { return '<span class="tw-frame ghost" style="--i:' + i + '"></span>'; }).join("") + "</div>",
     about_will: '<div class="tw tw-id run"><div class="tw-avatar"></div><div class="tw-idbody"><div class="tw-skel w"></div><div class="tw-skel s"></div></div></div>',

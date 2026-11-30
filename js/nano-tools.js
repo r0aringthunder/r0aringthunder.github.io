@@ -138,26 +138,33 @@
         Object.defineProperty(wiki, "_card", { value: { thumb: p.thumbnail && p.thumbnail.source, tagline: p.description || "" }, enumerable: false });
         return wiki;
       } },
-    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", timeout: 60000, description: "Current weather and a 3-day outlook for a place, or for where the visitor is. Can add golden hour, air quality and moon/tides for the same place to one answer.",
+    { name: "weather", group: "web", net: "open-meteo.com", icon: "cloud-sun", timeout: 60000, description: "Weather for a place, or for where the visitor is: right now, or the forecast for any day up to about 16 days ahead, with a 5-day outlook. Can add golden hour, air quality and moon/tides for the same place and day to one answer.",
       args: { location: arg("string", "a city or town, e.g. Hammond or Austin, Texas — or \"here\" for the visitor's own location", false),
         include: arg("string", "optional extras for the same place, comma separated: golden_hour, air_quality, sun_moon", false),
-        date: arg("string", "day for the golden_hour / sun_moon extras, e.g. tomorrow or 2026-12-25; omit for today", false) },
+        date: arg("string", "the day to report, e.g. tomorrow, friday, Jan 20 or 2026-12-25; omit for today", false) },
       run: async function (a, ctx) {
         var inc = parseInclude(a.include);
         // The visitor's own place comes from the browser's location API (they get the browser's permission prompt and can say no).
         // If it's blocked or unavailable the tool asks for a place instead of guessing one.
         var pl = await T.place(a.location, ctx, T.askQ("weather", inc, a.date));
         if (!pl) return "Couldn't find a place called “" + String(a.location).trim() + "”. Ask the visitor for a city and state or country.";
-        var jobs = [netFetch("open-meteo.com", pl.here ? "forecast for your location (rounded to ~1 km)" : "forecast for " + pl.label, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.lat + "&longitude=" + pl.lon + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph", ctx.signal)];
+        var di = a.date ? T.dayInfo(pl, a.date) : { offset: 0, iso: null, long: null }, off = di.offset, beyond = off < 0 ? "Past days aren’t available — only today and the days ahead." : off > 15 ? "Forecasts only reach about 16 days ahead, and that date is " + off + " days away. Sun, moon and golden hour can still be worked out for it." : null, base = beyond ? 0 : off;
+        var jobs = [netFetch("open-meteo.com", pl.here ? "forecast for your location (rounded to ~1 km)" : "forecast for " + pl.label, "https://api.open-meteo.com/v1/forecast?latitude=" + pl.lat + "&longitude=" + pl.lon + "&current=temperature_2m,apparent_temperature,wind_speed_10m,weather_code,precipitation,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,wind_speed_10m_max,precipitation_sum,precipitation_probability_max&forecast_days=" + Math.min(16, Math.max(5, base + 5)) + "&timezone=auto&temperature_unit=fahrenheit&wind_speed_unit=mph&precipitation_unit=inch", ctx.signal)];
         inc.forEach(function (n) { jobs.push(T.extra[n](pl, { date: a.date }, ctx).catch(function (e) { return { error: (e && e.message) || "failed" }; })); });
         var all = await Promise.all(jobs), w = all[0], c = w.current || {}, d = w.daily || {};
         var wx = { place: pl.label || ("Near you · " + String(w.timezone || "your location").replace(/_/g, " ")), now: { temperature_f: c.temperature_2m, feels_like_f: c.apparent_temperature, wind_mph: c.wind_speed_10m, conditions: WMO[c.weather_code] || "unknown", precipitation_in: c.precipitation },
-          next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) };
+          next_days: (d.time || []).map(function (t, i) { return { date: t, high_f: d.temperature_2m_max[i], low_f: d.temperature_2m_min[i], rain_chance_pct: d.precipitation_probability_max[i] }; }) }, code = c.weather_code, isDay = c.is_day !== 0;
+        if (a.date) { wx.date = di.iso; wx.when = di.long; wx.days_from_today = off; }
+        if (beyond) { wx.now = { conditions: "no forecast that far out" }; wx.next_days = []; wx.note = beyond; code = null; isDay = true; }
+        else if (base > 0) {   // a later day: its forecast stands in for "right now"
+          wx.now = { temperature_f: d.temperature_2m_max[base], low_f: d.temperature_2m_min[base], feels_like_f: d.apparent_temperature_max[base], wind_mph: d.wind_speed_10m_max[base], conditions: WMO[d.weather_code[base]] || "unknown", precipitation_in: d.precipitation_sum[base] };
+          wx.next_days = wx.next_days.slice(base, base + 5); code = d.weather_code[base]; isDay = true;
+        } else wx.next_days = wx.next_days.slice(0, 5);
         var xs = {}, xv = {};
         inc.forEach(function (n, i) { var r = all[i + 1]; if (r && r.error) xs[n] = { error: r.error }; else if (r) { xs[n] = r.text; xv[n] = r.view; } });
         if (inc.length) wx.extras = xs;
         Object.defineProperty(wx, "_x", { value: xv, enumerable: false });   // for the card only
-        Object.defineProperty(wx, "_sky", { value: { code: c.weather_code, day: c.is_day !== 0 }, enumerable: false });
+        Object.defineProperty(wx, "_sky", { value: { code: code, day: isDay }, enumerable: false });
         return wx;
       } }
   ];
@@ -213,7 +220,7 @@
     about_will: function () { return "profile facts"; }, visitor_info: function (r) { return "visit #" + r.visits; },
     search_chats: function (r) { return Array.isArray(r) ? r.length + (r.length === 1 ? " match" : " matches") : "no matches"; }, chat_stats: function (r) { return r.tokens_used + " / " + r.token_budget + " tokens"; },
     portfolio_photos: function (r) { return r.length + " photos"; }, wikipedia: function (r) { return typeof r === "string" ? "not found" : r.title; },
-    weather: function (r) { return typeof r === "string" ? "not found" : Math.round(r.now.temperature_f) + "°F, " + r.now.conditions; }
+    weather: function (r) { return typeof r === "string" ? "not found" : r.note ? "no forecast" : Math.round(r.now.temperature_f) + "°F, " + r.now.conditions; }
   };
   T.tools.forEach(function (t) { t.brief = BRIEF[t.name]; });
   // What the card draws: small, JSON-safe, and kept with the message. It may hold things the model never sees (thumbnails, the weather code…).
@@ -226,7 +233,7 @@
     chat_stats: function (r) { return r; },
     portfolio_photos: function (r) { return { photos: (r._photos || []).slice(0, 8) }; },
     wikipedia: function (r) { return typeof r === "string" ? null : { title: r.title, extract: String(r.summary || "").slice(0, 320), url: r.url, thumb: r._card && r._card.thumb, tagline: r._card && r._card.tagline }; },
-    weather: function (r) { return typeof r === "string" ? null : { place: r.place, now: r.now, days: r.next_days, code: r._sky && r._sky.code, day: r._sky ? r._sky.day : true, x: r._x || null }; }
+    weather: function (r) { return typeof r === "string" ? null : { place: r.place, now: r.now, days: r.next_days, code: r._sky && r._sky.code, day: r._sky ? r._sky.day : true, x: r._x || null, when: r.when || null, ahead: r.days_from_today || 0, note: r.note || null }; }
   };
   T.tools.forEach(function (t) { t.view = VIEW[t.name]; });
   T.byName = function (n) { return T.tools.filter(function (t) { return t.name === n; })[0] || null; };
@@ -295,6 +302,7 @@
   };
   // What the router is told about when to reach for each tool (the Agent tab shows only the plain description).
   var HINT = {
+    weather: "When the visitor asks what a day will be like or what to expect, call weather with include golden_hour, air_quality, sun_moon and the date as they said it. If days_from_today is above 0, open the answer with how many days away it is ('In N days…'), then cover the weather, air quality, sun and moon, and golden hour from the result.",
     calculator: "Use it for any arithmetic, percentage or maths question.", datetime: "Use it for the current date or time, or the time in another place.", convert_units: "Use it whenever the user asks to convert between units.",
     about_will: "Use it for any question about Will Mercer, his work, projects or background.", visitor_info: "Use it when asked about the visitor's own visits to this site.", search_chats: "Use it when asked to find something from earlier chats.",
     chat_stats: "Use it when asked how big or full this chat is.", portfolio_photos: "Use it for any question about Will's photos, his portfolio or portfolio images.", wikipedia: "Use it for facts about a topic, person, place or event.", weather: "Use it for the weather or temperature in a place. When the visitor means their own location (my weather, local weather, here), pass location \"here\"."
@@ -328,11 +336,17 @@
     if (/\b(air quality|aqi|air pollution|pollution|smog|pm ?2\.?5|pollen)\b/.test(l)) inc.push("air_quality");
     if (/\b(moon|moonlight|tides?|lunar)\b/.test(l)) inc.push("sun_moon");
     var isWx = /\b(weather|temperature|forecast|how (hot|cold|warm)|is it (raining|snowing|sunny))\b/.test(l);
+    // "What's Jan 20th going to be like?" / "What should I expect today?": the whole day at once: weather, air, sun, golden hour, moon.
+    var dayRef = dayPhrase(l) || (/\b(today|tomorrow|tonight|the day|this (morning|afternoon|evening|weekend))\b/.exec(l) || [""])[0];
+    var outlook = !!dayRef && !/\b(what time|what day|what date|how many|how long|until|till|since|between|ago)\b/.test(l) && (/\b(like|expect\w*|going to be|gonna be|shaping up|in store|look(s|ing)? like|outlook|prepare for|plan for|anything (i|we) should know)\b/.test(l) || /\bhow('s| is| will| does)\b[^?.!]*\b(look\w*|be|go|shape)\b/.test(l));
+    if (outlook) { inc = ["golden_hour", "air_quality", "sun_moon"]; isWx = true; }
     if (isWx || inc.length) {
-      var loc = placeFrom(t), day = dayPhrase(l);
+      var loc = placeFrom(t), day = dayPhrase(l) || (outlook && /\btomorrow\b/.test(l) ? "tomorrow" : "");
       loc = loc && !/^(my|the)\b/i.test(loc) && !new RegExp("^(?:" + T.DATE_SRC + ")$", "i").test(loc) ? loc : "here";
-      if (isWx && has("weather")) { var wa = { location: loc }; if (inc.length) { wa.include = inc.join(","); if (day) wa.date = day; } add("weather", wa); }
-      else inc.forEach(function (n) { var a = { location: loc }; if (day && n !== "air_quality") a.date = day; add(n, a); });
+      // for a day that isn't today, the date maths comes first: "in 52 days, this is what to expect"
+      if (outlook && day && !/^(today|tonight|now)$/i.test(day)) add("date_math", { date: day });
+      if (isWx && has("weather")) { var wa = { location: loc }; if (inc.length) wa.include = inc.join(","); if (day) wa.date = day; add("weather", wa); }
+      else inc.forEach(function (n) { var a = { location: loc }; if (day) a.date = day; add(n, a); });
     }
     if ((m = l.match(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d[\d,.]*)/))) add("calculator", { expression: m[1] + "/100*" + m[2].replace(/,/g, "") });
     else if ((m = l.match(/square root of\s*(\d+(?:\.\d+)?)/))) add("calculator", { expression: "sqrt(" + m[1] + ")" });
@@ -365,10 +379,13 @@
     datetime: function (r) { return "It’s **" + r.local + "** (" + String(r.timezone).replace(/_/g, " ") + ")."; },
     convert_units: function (r) { return "**" + r.value + " " + r.from + " = " + f1(r.result) + " " + r.to + "**"; },
     weather: function (r) {
-      if (typeof r === "string") return r; var n = r.now, out = "**" + r.place + "** right now: **" + Math.round(n.temperature_f) + "°F**, " + String(n.conditions).toLowerCase() + " (feels like " + Math.round(n.feels_like_f) + "°F), wind " + Math.round(n.wind_mph) + " mph.";
-      var nx = (r.next_days || []).slice(0, 3).map(function (x) { return new Date(x.date + "T12:00").toLocaleDateString("en-US", { weekday: "short" }) + " " + Math.round(x.high_f) + "°/" + Math.round(x.low_f) + "°" + (x.rain_chance_pct ? " · " + x.rain_chance_pct + "% rain" : ""); });
+      if (typeof r === "string") return r; var n = r.now, ahead = r.days_from_today || 0, out;
+      if (r.note) out = "**" + r.place + "** · " + r.when + ": " + r.note;
+      else if (ahead > 0) out = (ahead === 1 ? "**Tomorrow**" : "In **" + ahead + " days**") + " (" + r.when + ") in **" + r.place + "** expect **" + String(n.conditions).toLowerCase() + "**, a high of **" + Math.round(n.temperature_f) + "°F** and a low of **" + Math.round(n.low_f) + "°F** (feels like up to " + Math.round(n.feels_like_f) + "°F), wind up to " + Math.round(n.wind_mph) + " mph" + (n.precipitation_in ? ", about " + n.precipitation_in + " in of rain" : "") + ".";
+      else out = "**" + r.place + "** right now: **" + Math.round(n.temperature_f) + "°F**, " + String(n.conditions).toLowerCase() + " (feels like " + Math.round(n.feels_like_f) + "°F), wind " + Math.round(n.wind_mph) + " mph.";
+      var nx = (r.next_days || []).slice(ahead > 0 ? 1 : 0, ahead > 0 ? 4 : 3).map(function (x) { return new Date(x.date + "T12:00").toLocaleDateString("en-US", { weekday: "short" }) + " " + Math.round(x.high_f) + "°/" + Math.round(x.low_f) + "°" + (x.rain_chance_pct ? " · " + x.rain_chance_pct + "% rain" : ""); });
       var ex = r.extras ? Object.keys(r.extras).map(function (k) { var e = r.extras[k], t = e && !e.error && T.byName(k) && T.byName(k).direct; return e && e.error ? "**" + k.replace(/_/g, " ") + ":** " + e.error : t ? t(e) : ""; }).filter(Boolean) : [];
-      return out + (nx.length ? "\n\n" + nx.join("  ·  ") : "") + (ex.length ? "\n\n" + ex.join("\n\n") : "") + "\n\n*Source: Open-Meteo*";
+      return out + (nx.length ? "\n\n" + (ahead > 0 ? "The days after: " : "") + nx.join("  ·  ") : "") + (ex.length ? "\n\n" + ex.join("\n\n") : "") + (r.note ? "" : "\n\n*Source: Open-Meteo*");
     },
     wikipedia: function (r) { return typeof r === "string" ? r : "**" + r.title + "**\n\n" + r.summary + (r.url ? "\n\n*Source: [Wikipedia](" + r.url + ")*" : ""); },
     portfolio_photos: function (r) { return Array.isArray(r) && r.length ? "Recent photos from Will’s portfolio:\n\n" + r.map(function (p) { return "- **" + (p.title || "Photo") + "**" + (p.description ? " — " + p.description : ""); }).join("\n") + "\n\n*Source: southshore.photo*" : "I couldn’t find any photos right now."; }
