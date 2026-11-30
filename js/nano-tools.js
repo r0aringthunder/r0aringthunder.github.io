@@ -280,11 +280,13 @@
       var tz; Object.keys(TZ).forEach(function (k) { if (l.indexOf(k) > -1) tz = TZ[k]; }); add("datetime", tz ? { timezone: tz } : {});
     }
     if ((m = l.match(/(-?\d+(?:\.\d+)?)\s*°?\s*([a-z°]{1,12})\s+(?:to|in|into)\s+([a-z°]{1,12})\b/))) { try { convert(+m[1], m[2], m[3]); add("convert_units", { value: +m[1], from: m[2], to: m[3] }); } catch (x) {} }
-    if (/\b(photos?|pictures?|portfolio|photography|shots?)\b/.test(l) && /\b(show|latest|recent|see|your|his|will'?s?|some|any)\b/.test(l)) add("portfolio_photos", {});
+    if (/\b(photos?|pictures?|images?|portfolio|photography|southshore|south shore)\b/.test(l) && !/\b(attach|upload|this (photo|image|picture))\b/.test(l) && /\b(portfolio|southshore|south shore|show|latest|recent|see|your|his|will'?s?|some|any|tell me about|about)\b/.test(l)) add("portfolio_photos", { limit: 6 });
     if (/\b(will|mercer)\b/.test(l) && /\b(who|about|work|projects?|skills?|resume|experience|background|contact|education|awards?|qualgent)\b/.test(l)) add("about_will", { topic: t.slice(0, 120) });
     if (/\b(how many times|my visits?|have i (been|visited)|my favou?rite page)\b/.test(l)) add("visitor_info", {});
     if (/\b(context (window|usage|left)|how (full|many tokens)|tokens? (used|left))\b/.test(l)) add("chat_stats", {});
-    if (!out.length && (m = t.match(/^(?:who|what)\s+(?:is|was|are|were)\s+(?:an?\s+|the\s+)?(.{2,80}?)\??$/i)) && !/\b(you|your|i|my|me|will|mercer)\b/i.test(m[1])) add("wikipedia", { query: m[1] });
+    var wq = null, w = /\bwikipedia\b/.test(l), ask = t.replace(/^\s*(?:please\s+)?(?:can you\s+|could you\s+)?(?:use|check|search|ask|look (?:it )?up on|via)\s+wikipedia\s+(?:to|and|for|about)?\s*/i, "").replace(/\s+(?:on|from|using|in)\s+wikipedia\b.*$/i, "").replace(/\s+wikipedia\b/i, "");
+    if ((m = ask.match(/^(?:tell me (?:more )?about|what do you know about|look up|lookup|search(?: for)?|learn about|info(?:rmation)? (?:on|about)|explain|describe|who (?:is|was|are|were)|what (?:is|was|are|were)|define|give me (?:a )?(?:summary|overview) of)\s+(?:an?\s+|the\s+)?(.{2,80}?)[?.!\s]*$/i)) || (w && (m = ask.match(/^(.{2,80}?)[?.!\s]*$/)))) wq = m[1];
+    if (wq && !/\b(you|your|yourself|i|my|me|we|us|will|mercer|this (chat|site|page|conversation)|today|time|date|weather)\b/i.test(wq) && (w || !out.length)) add("wikipedia", { query: wq });
     return out;
   };
 
