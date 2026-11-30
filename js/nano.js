@@ -31,7 +31,7 @@
     skills: ["Laravel and PHP", "TypeScript and JavaScript", "AWS (EC2, S3, RDS, Lambda, SQS, CloudWatch)", "Docker and CI/CD", "MySQL", "DevOps and security", "code review and mentoring"],
     education: "Hammond High Magnet School (IB World School), diploma, 2013-2017",
     awards: ["Louisiana DECA 1st place (2017)", "customer service certification (2016)", "MS Office Specialist (2013)"],
-    projects: ["southshore.photo", "this portfolio (wdmvii.com), with an on-device Gemini Nano workbench at /gemini", "MBG, a map background generator (map.wdmvii.com)", "a PHP wrapper for the Ramp.com API", "status.wdmvii.com", "a personal blog (blog.wdmvii.com)", "open-source work: Laravel 11 upgrades for laravel-chunk-upload and date-range search in mail-tracker"],
+    projects: ["southshore.photo", "this portfolio (wdmvii.com), with an on-device Gemini Nano workbench at /ai", "MBG, a map background generator (map.wdmvii.com)", "a PHP wrapper for the Ramp.com API", "status.wdmvii.com", "a personal blog (blog.wdmvii.com)", "open-source work: Laravel 11 upgrades for laravel-chunk-upload and date-range search in mail-tracker"],
     personal: "Has two cats, Sage and Luna, and a dog, Kush, who appear on the team page as the Chief JOY Officer, Chief Fur-nancial Officer and Chief Information Security Officer. Favourite quote: 'Have fun. Do great work. Always be learning.' (John Romero)",
     contact: "Schedule a call at /contact. Resume at /resume, projects at /projects, photography at /photography."
   };
@@ -42,7 +42,7 @@
   };
 
   /* ---------- visits: local tally, mirrored to PostHog as properties ---------- */
-  var LABELS = { "/": "Home", "/resume": "Resume", "/projects": "Projects", "/photography": "Photography", "/gemini": "AI workbench", "/team": "Team", "/contact": "Contact" };
+  var LABELS = { "/": "Home", "/resume": "Resume", "/projects": "Projects", "/photography": "Photography", "/ai": "AI workbench", "/team": "Team", "/contact": "Contact" };
   function pageKey() { var p = location.pathname.replace(/\.html$/, "").replace(/\/index$/, "").replace(/\/$/, ""); return p || "/"; }
   Nano.visitor = (function () {
     var KEY = "wdm:visitor:v1", prev = null, cur = null;
@@ -60,7 +60,7 @@
       var d = cur || store("localStorage", KEY); if (!d) return { visits: 1, returning: false };
       var h = new Date().getHours();
       return { visits: d.visits, returning: d.visits > 1, pageViews: d.views, firstVisit: new Date(d.first).toDateString(), lastVisitDaysAgo: prev && prev.last ? Math.floor((Date.now() - prev.last) / 864e5) : null,
-        favoritePage: favorite(d), triedAiWorkbench: !!d.pages["/gemini"], looksAtPhotography: !!d.pages["/photography"], localTimeOfDay: h < 5 ? "late night" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening" };
+        favoritePage: favorite(d), triedAiWorkbench: !!d.pages["/ai"], looksAtPhotography: !!d.pages["/photography"], localTimeOfDay: h < 5 ? "late night" : h < 12 ? "morning" : h < 18 ? "afternoon" : "evening" };
     }
     return { track: track, summary: summary, favorite: function () { return favorite(cur || store("localStorage", KEY) || { pages: {} }); } };
   })();
@@ -163,7 +163,7 @@
         '<div class="nano-text" aria-live="polite"><span class="nano-skel"></span><span class="nano-skel s"></span></div><div class="nano-thread"></div>' +
         '<div class="nano-suggest">' + ASK.map(function (q) { return '<button type="button">' + esc(q) + "</button>"; }).join("") + "</div>" +
         '<form class="nano-ask"><input type="text" placeholder="Ask about Will…" aria-label="Ask about Will" autocomplete="off"><button type="submit" aria-label="Ask"><i class="bi bi-arrow-up"></i></button></form>' +
-        '<div class="nano-foot"><button type="button" class="nano-link" data-plain>show the standard bio</button><span>·</span><a class="nano-link" href="/gemini?persona=will">open in the workbench</a><span>·</span><span>runs on your device</span></div>';
+        '<div class="nano-foot"><button type="button" class="nano-link" data-plain>show the standard bio</button><span>·</span><a class="nano-link" href="/ai?persona=will">open in the workbench</a><span>·</span><span>runs on your device</span></div>';
       root.appendChild(ui); root.classList.add("is-live"); if (staticBio) staticBio.hidden = true;
       $("[data-plain]", ui).addEventListener("click", function () { var on = staticBio.hidden; staticBio.hidden = !on; this.textContent = on ? "hide the standard bio" : "show the standard bio"; });
 

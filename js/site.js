@@ -1,3 +1,4 @@
+if("serviceWorker" in navigator&&location.protocol!=="file:")addEventListener("load",function(){navigator.serviceWorker.register("/sw.js").catch(function(){})});
 (function () {
   var root = document.documentElement, $ = function (s, c) { return (c || document).querySelector(s); }, $$ = function (s, c) { return [].slice.call((c || document).querySelectorAll(s)); };
   var reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -7,7 +8,7 @@
 
   var PAGES = [
     ["Home", "/", "house"], ["Resume", "/resume", "file-earmark-text"], ["Projects", "/projects", "terminal"],
-    ["Photography", "/photography", "camera"], ["Team", "/team", "people"], ["Contact", "/contact", "calendar-event"], ["AI workbench (Gemini Nano)", "/gemini", "stars"], ["Ask AI about Will", "/gemini?persona=will", "person-badge"]
+    ["Photography", "/photography", "camera"], ["Team", "/team", "people"], ["Contact", "/contact", "calendar-event"], ["AI workbench (Gemini Nano)", "/ai", "stars"], ["Ask AI about Will", "/ai?persona=will", "person-badge"]
   ];
   var LINKS = [
     ["southshore.photo", "https://southshore.photo", "camera"], ["QualGent.ai", "https://qualgent.ai", "phone"],

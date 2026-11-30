@@ -672,7 +672,7 @@
     var pbox = $("#s-params"); pbox.hidden = !caps.params; if (caps.params) { var tk = $("#s-topk"), tp = $("#s-temp"); tk.max = caps.params.maxTopK; tp.max = caps.params.maxTemperature; tk.value = st.topK != null ? st.topK : caps.params.defaultTopK; tp.value = st.temperature != null ? st.temperature : caps.params.defaultTemperature; $("#s-topk-v").textContent = tk.value; $("#s-temp-v").textContent = (+tp.value).toFixed(2); }
     cStatus(); $("#s-c-preset-box").hidden = c.mode === "none"; $("#s-c-text").hidden = c.mode === "none"; $("#s-c-omit-box").hidden = c.mode !== "schema";
     fillPresets(); drawMeters();
-    $("#s-share").textContent = '<iframe src="https://wdmvii.com/gemini?embed=1&persona=' + chat.persona + '" allow="language-model" width="100%" height="640" style="border:1px solid #333;border-radius:12px"></iframe>';
+    $("#s-share").textContent = '<iframe src="https://wdmvii.com/ai?embed=1&persona=' + chat.persona + '" allow="language-model" width="100%" height="640" style="border:1px solid #333;border-radius:12px"></iframe>';
   }
   function cStatus() {
     var c = S.chat.settings.constraint, s = $("#s-c-status"); if (c.mode === "none") { s.textContent = ""; return; }
@@ -699,10 +699,10 @@
     eng.refresh(); S.live.forEach(function (v, id) { drop(id); }); S.ready = false; booted2 = false; lock(true); await init(true); renderChat();
   }
   async function renderEngine() {
-    var box = $("#s-engine"); if (!box || !HFM || !eng) return; await HFM.detect();
+    var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
     var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device;
     var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '">' + m[1] + "</button>"; }).join("");
-    var h = '<h3 class="g-ch">Engine</h3><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" + (eng.crashNote ? '<p class="g-set-d g-warnnote"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
+    var h = '<div class="g-sheet-h"><b>Models</b><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" + (eng.crashNote ? '<p class="g-set-d g-warnnote"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
       '<p class="g-set-d">' + (info.engine === "chrome" ? "Using <b>Chrome’s built-in Gemini Nano</b>." : info.engine === "hf" ? "Using <b>" + esc(info.model) + "</b> in this browser (" + (info.device === "webgpu" ? "WebGPU" : "CPU") + "). " : "No engine available.") +
       ' Auto uses Chrome’s model when this browser has one, otherwise the in-browser models below — which also work on phones and other browsers.</p>' +
       '<div class="g-dev"><span class="' + (d.webgpu ? "ok" : "warn") + '"><i class="bi bi-gpu-card"></i> ' + (d.webgpu ? "WebGPU" : "no WebGPU — CPU") + "</span><span><i class=\"bi bi-" + (d.mobile ? "phone" : "laptop") + '"></i> ' + (d.mobile ? "mobile" : "desktop") + "</span>" + (d.memoryGB ? "<span><i class=\"bi bi-memory\"></i> ≥" + d.memoryGB + " GB RAM</span>" : "") + "</div>";
@@ -721,7 +721,7 @@
     h += '<div class="g-set" style="margin-top:8px"><div class="g-set-h"><label for="s-hf-device">Run on</label></div><select id="s-hf-device"><option value="auto">Auto (WebGPU if available)</option><option value="webgpu">WebGPU (GPU)</option><option value="wasm">CPU (WebAssembly)</option></select></div>' +
       '<div class="g-set"><div class="g-set-h"><label for="s-hf-custom">Add a model</label></div><div class="g-addrow"><input type="text" id="s-hf-custom" placeholder="org/name-ONNX" spellcheck="false"><button type="button" class="btn btn-sm" id="s-hf-add">add</button></div><p class="g-set-d">Any Transformers.js-compatible text-generation repo on Hugging Face (ONNX weights).</p></div>' +
       '<p class="g-set-d">Storage: ' + HFM.fmtBytes(st.usage) + " used" + (st.quota ? " of " + HFM.fmtBytes(st.quota) : "") + (st.persisted ? " · kept (persistent)" : ' · <button type="button" class="g-link" id="s-hf-persist">ask the browser to keep it</button>') + "</p>";
-    box.innerHTML = h; $("#s-hf-device").value = conf.device;
+    box.innerHTML = h; $("#s-hf-device").value = conf.device; $("[data-close]", box).addEventListener("click", closeModelMenu);
     $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { eng.setPref("engine", b.dataset.mode); switchEngine(); }); });
     $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine(); });
     $("#s-hf-add").addEventListener("click", function () {
@@ -731,7 +731,7 @@
     var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
     $$(".g-mrow", box).forEach(function (row) {
       var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id);
-      $("[data-act=pick]", row).addEventListener("click", function () { var p = {}; p[kind] = id; eng.setHfConf(p); if (kind === "llm") { eng.setPref("engine", mode === "chrome" ? "hf" : mode); switchEngine().then(renderEngine); } else renderEngine(); });
+      $("[data-act=pick]", row).addEventListener("click", function () { var p = {}; p[kind] = id; eng.setHfConf(p); if (kind === "llm") { eng.setPref("engine", "hf"); S.autoDl = true; switchEngine().then(renderEngine); } else renderEngine(); });
       var get = $("[data-act=get]", row); if (get) get.addEventListener("click", async function () {
         var p = {}; p[kind] = id; eng.setHfConf(p); get.disabled = true; get.innerHTML = '<span class="g-mini-spin"></span> downloading';
         try { await eng.ensure(kind, null); toast(m.name + " is ready."); } catch (e) { toast("Couldn’t download: " + ((e && e.message) || e)); }
@@ -755,29 +755,12 @@
     var auto = eng.mode() === "auto", hf = S.engine && S.engine.engine === "hf";
     b.innerHTML = '<i class="bi bi-' + (hf ? "box" : "cpu") + '"></i><span>' + (auto ? "<em>Auto</em> · " : "") + esc(modelName()) + (hf && S.engine.device === "webgpu" ? " · GPU" : hf ? " · CPU" : "") + '</span><i class="bi bi-chevron-up"></i>';
   }
-  function closeModelMenu() { var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) b.setAttribute("aria-expanded", "false"); }
+  function closeModelMenu() { document.body.classList.remove("g-sheet"); var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) b.setAttribute("aria-expanded", "false"); }
   async function openModelMenu() {
     var m = $("#g-modelmenu"), b = $("#g-model"); if (!m.hidden) return closeModelMenu();
-    await HFM.detect(); var mode = eng.mode(), conf = eng.hfConf(), have = await HFM.cached(), chromeOK = typeof window.LanguageModel !== "undefined";
-    function row(kind, id, title, sub, on, dis, tag) { return '<button type="button" role="menuitemradio" aria-checked="' + on + '" class="g-mi' + (on ? " on" : "") + '" data-k="' + kind + '" data-id="' + esc(id || "") + '"' + (dis ? " disabled" : "") + '><i class="bi bi-' + (on ? "record-circle-fill" : "circle") + '"></i><span><b>' + esc(title) + (tag ? " <u>" + esc(tag) + "</u>" : "") + "</b><small>" + esc(sub) + "</small></span></button>"; }
-    var h = row("auto", "", "Automatic", "Chrome’s model if this browser has one, otherwise an in-browser model" + (S.engine && S.engine.engine ? " (now: " + modelName() + ")" : ""), mode === "auto") +
-      row("chrome", "", "Gemini Nano", chromeOK ? "Built into Chrome · nothing to download here" : "Not available in this browser", mode === "chrome", !chromeOK) + '<div class="g-mi-h">In-browser · Hugging Face</div>';
-    HFM.ofKind("llm").forEach(function (x) {
-      var plan = HFM.plan(x, conf.device);
-      h += row("hf", x.id, x.name, (have[x.id] ? "saved · " : "download ") + HFM.fmtBytes(plan.bytes || 0) + " · " + (plan.device === "webgpu" ? "GPU" : "CPU"), mode === "hf" && conf.llm === x.id, false, x.recommendMobile && HFM.device.mobile || x.recommendDesktop && !HFM.device.mobile ? "recommended" : "");
-    });
-    h += '<button type="button" class="g-mi-more" data-k="manage"><i class="bi bi-sliders"></i> Manage models &amp; storage</button>';
-    m.innerHTML = h; m.hidden = false; b.setAttribute("aria-expanded", "true");
-    $$("[data-k]", m).forEach(function (x) {
-      x.addEventListener("click", function () {
-        var k = x.dataset.k, id = x.dataset.id; closeModelMenu();
-        if (k === "manage") { setTab("model"); document.body.classList.add("g-set-open"); return; }
-        if (k === "hf") eng.setHfConf({ llm: id });
-        eng.setPref("engine", k); switchEngine().then(renderEngine);
-      });
-    });
+    m.hidden = false; b.setAttribute("aria-expanded", "true"); document.body.classList.add("g-sheet"); await renderEngine();
   }
-  document.addEventListener("click", function (e) { if (!e.target.closest("#g-model") && !e.target.closest("#g-modelmenu")) closeModelMenu(); });
+  document.addEventListener("click", function (e) { var p = e.composedPath ? e.composedPath() : []; if (!e.target.closest("#g-model") && !p.some(function (n) { return n.id === "g-modelmenu"; })) closeModelMenu(); });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModelMenu(); });
   (function () { var b = $("#g-model"); if (b) b.addEventListener("click", function () { openModelMenu(); }); })();
 
@@ -817,7 +800,7 @@
     $("#g-netclear").addEventListener("click", function () { NanoTools.netlog.length = 0; renderNetLog(); });
     NanoTools.onNet(renderNetLog); syncers.push(renderAgent);
   }
-  syncers.push(function () { renderEngine(); });
+  syncers.push(function () { renderEngine(); var c = $("#s-engine"); if (c && !c.dataset.w) { c.dataset.w = 1; c.innerHTML = '<h3 class="g-ch">Models</h3><p class="g-set-d" style="margin-top:0">Engine, downloads, storage and custom models live in the model switcher.</p><button class="btn btn-sm g-wide" type="button" id="s-open-models"><i class="bi bi-cpu"></i> Open model switcher</button>'; $("#s-open-models").addEventListener("click", function () { document.body.classList.remove("g-set-open"); openModelMenu(); }); } });
   /** Display options live in the browser, not in a chat: they follow you to every chat. */
   function applyView() { $(".g-app").classList.toggle("nowrap", pref("wrap", true) === false); }
   function initView() {
@@ -1013,10 +996,11 @@
       setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
       var hfe = S.engine && S.engine.engine === "hf", mob = HFModels.device.mobile;
       banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div>' + (hfe
-        ? "<b>Download " + esc(S.engine.model) + "</b><br>An open model that runs entirely in this browser" + (mob ? " — it works on phones" : "") + ". One-time download of about " + HFModels.fmtBytes(S.engine.size) + " from huggingface.co, saved in your browser, then it works offline. " + (mob ? "Use Wi‑Fi if you can. " : "") + 'Pick another model under <a href="#" data-open-model>Model → Engine</a>.'
+        ? "<b>Download " + esc(S.engine.model) + "</b><br>An open model that runs entirely in this browser" + (mob ? " — it works on phones" : "") + ". One-time download of about " + HFModels.fmtBytes(S.engine.size) + " from huggingface.co, saved in your browser, then it works offline. " + (mob ? "Use Wi‑Fi if you can. " : "") + 'Pick another model in the <a href="#" data-open-model>model switcher</a>.'
         : "<b>Download Gemini Nano</b><br>Chrome keeps one copy on your device, shared between sites. It’s a one-time download (several GB), then works offline. Use an unmetered connection.") + '</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "resume" : "download") + "</button>");
       $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
-      var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); setTab("model"); document.body.classList.add("g-set-open"); });
+      if (S.autoDl) { S.autoDl = false; $("#g-dl").click(); }
+      var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); openModelMenu(); });
     } else {
       setBadge("unavailable on this device", "bad"); lock(true);
       banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + '</div><button class="btn btn-sm" id="g-again" type="button"><i class="bi bi-arrow-repeat"></i> check again</button>'); bannerWire();

@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gemini Nano — Will Mercer</title>
+<meta name="description" content="Chat with Gemini Nano, running on-device in Chrome.">
+<meta name="author" content="Will Mercer">
+<meta name="color-scheme" content="dark light">
+<meta name="photo-api" content="https://southshore.photo/api/v1/portfolio">
+<meta property="og:url" content="https://wdmvii.com/ai"><meta property="og:type" content="website">
+<meta property="og:title" content="Gemini Nano — Will Mercer"><meta property="og:description" content="Chat with Gemini Nano, running on-device in Chrome."><meta property="og:image" content="https://wdmvii.com/assets/team/profile.webp">
+<meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Gemini Nano — Will Mercer"><meta name="twitter:description" content="Chat with Gemini Nano, running on-device in Chrome."><meta name="twitter:image" content="https://wdmvii.com/assets/team/profile.webp">
+<link rel="icon" href="/assets/favicon.ico"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/assets/pwa/apple-touch-icon.png"><meta name="theme-color" content="#0e1016"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="AI">
+<script>try{if(matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches||navigator.standalone){if(!/^\/ai\/?$/.test(location.pathname)){location.replace("/ai"+location.search)}document.documentElement.classList.add("pwa","embed")}}catch(e){}</script><script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<link href="/css/site.css?v=20261129191247" rel="stylesheet">
+<link href="/css/nano.css?v=20261129191247" rel="stylesheet">
+<link href="/css/gemini.css?v=20261129191247" rel="stylesheet"><link href="/css/tools.css?v=20261129191247" rel="stylesheet">
+<script>
+!function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init','340538219001765');fbq('track','PageView');
+</script>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id=340538219001765&ev=PageView&noscript=1" alt=""/></noscript>
+<script async src="https://www.googletagmanager.com/gtag/js?id=G-04E3NE372X"></script>
+<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','G-04E3NE372X');</script>
+</head>
+<body class="app-page">
+<header class="nav"><div class="wrap nav-in">
+  <a class="prompt" href="/" aria-label="Home"><b>will@wdmvii</b><span class="path">:~/ai</span><span class="cursor" aria-hidden="true"></span></a>
+  <nav class="links" id="links" aria-label="Main"><a href="/">home</a><a href="/resume">resume</a><a href="/projects">projects</a><a href="/photography">photo</a><a href="/ai" aria-current="page">ai</a><a href="/team">team</a><a href="/contact">contact</a></nav>
+  <button class="kbtn" data-pal type="button" aria-label="Open command palette"><i class="bi bi-search"></i><span>search</span><kbd>⌘K</kbd></button>
+  <button class="ibtn" id="theme-btn" type="button" aria-label="Toggle theme"></button>
+  <button class="ibtn menu-btn" id="menu-btn" type="button" aria-label="Menu" aria-expanded="false" aria-controls="links"><i class="bi bi-list"></i></button>
+</div></header>
+<main>
+<div class="g-app">
+<aside class="g-hist" id="g-hist" aria-label="Chat history">
+  <div class="g-brand"><span class="g-brand-orb" aria-hidden="true"></span><div><b>Gemini Nano</b><span class="tag" id="g-badge"><i class="dot"></i> checking…</span></div></div>
+  <div class="g-hist-top"><button class="btn btn-p btn-sm" id="g-newchat" type="button"><i class="bi bi-plus-lg"></i> New chat</button><input id="g-search" type="search" placeholder="Search chats…" aria-label="Search chats"></div>
+  <div class="g-list" id="g-list"></div>
+  <div class="g-hist-foot"><span id="g-store">—</span><div class="row"><button class="g-link" id="g-export-all" type="button">export</button><button class="g-link" id="g-import-btn" type="button">import</button><button class="g-link" id="g-clear" type="button">erase all</button></div><input type="file" id="g-import" accept="application/json" hidden></div>
+</aside>
+<div class="g-main">
+  <div class="g-head">
+    <button class="ibtn g-mobile-only" id="g-btn-hist" type="button" aria-label="Chats"><i class="bi bi-chat-left-text"></i></button>
+    <input class="g-title" id="g-title" aria-label="Chat title" value="New chat" maxlength="60">
+    <div class="g-chips" id="g-chips"></div>
+    <button class="ibtn" id="g-btn-branch" type="button" aria-label="Branch this chat" title="Branch (session.clone)"><i class="bi bi-diagram-2"></i></button>
+    <button class="ibtn" id="g-btn-md" type="button" aria-label="Export as Markdown" title="Export Markdown"><i class="bi bi-download"></i></button>
+    <button class="ibtn" id="g-btn-set" type="button" aria-label="Settings" title="Settings"><i class="bi bi-sliders"></i></button>
+  </div>
+  <div class="g-banner" id="g-banner"><div class="g-spin"></div><div><b>Checking your browser…</b></div></div>
+  <div class="g-log" id="g-log" role="log" aria-live="polite"></div>
+  <button class="g-jump" id="g-jump" type="button" hidden><i class="bi bi-arrow-down"></i> Latest</button>
+  <form class="g-form" id="g-form">
+    <div class="g-atts" id="g-atts" hidden></div>
+    <div class="g-box">
+      <div class="g-menu" id="g-modelmenu" role="menu" hidden></div>
+      <textarea id="g-input" rows="1" placeholder="Ask anything…  drop, paste or attach images, audio and text files" aria-label="Message"></textarea>
+      <div class="g-box-bar">
+        <button type="button" class="ibtn" id="g-attach" aria-label="Attach files" title="Attach images, audio or text files"><i class="bi bi-paperclip"></i></button>
+        <button type="button" class="ibtn" id="g-mic" hidden aria-label="Record audio" title="Record audio"><i class="bi bi-mic"></i></button><input type="file" id="g-file" multiple hidden>
+        <button type="button" class="g-modelbtn" id="g-model" aria-haspopup="menu" aria-expanded="false" title="Choose the model" hidden></button>
+        <span class="g-hint" id="g-hint">↵ send · shift+↵ newline · esc stop · runs locally</span>
+        <button class="btn btn-p" id="g-send" type="submit" aria-label="Send"><i class="bi bi-arrow-up"></i></button>
+      </div>
+    </div>
+  </form>
+  <div class="g-toast" id="g-toast" role="status"></div>
+</div>
+<aside class="g-panel" id="g-panel" aria-label="Chat settings">
+  <div class="g-ph"><h2>Chat settings</h2><button class="ibtn" id="g-panel-x" type="button" aria-label="Close settings"><i class="bi bi-x-lg"></i></button></div>
+  <div class="g-tabs" role="tablist" aria-label="Settings sections">
+    <button type="button" role="tab" data-tab="context" class="on"><i class="bi bi-speedometer2"></i><span>Context</span></button>
+    <button type="button" role="tab" data-tab="model"><i class="bi bi-cpu"></i><span>Model</span></button>
+    <button type="button" role="tab" data-tab="output"><i class="bi bi-braces"></i><span>Output</span></button>
+    <button type="button" role="tab" data-tab="agent"><i class="bi bi-tools"></i><span>Agent</span></button>
+    <button type="button" role="tab" data-tab="info"><i class="bi bi-info-circle"></i><span>Info</span></button>
+  </div>
+
+  <div class="g-pane" data-pane="context">
+    <section class="g-card g-gauge">
+      <div class="g-ctxtop">
+        <div class="g-ringbox"><svg class="g-ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="bg" cx="32" cy="32" r="26"/><circle id="g-ring-arc" class="arc" cx="32" cy="32" r="26"/></svg><b id="g-ring-pct">—</b></div>
+        <div><div id="g-meter-txt" class="g-big">—</div><small>tokens in this chat</small></div>
+      </div>
+      <div class="g-stack" id="g-stack"><i id="g-seg-sum"></i><i id="g-seg-chat"></i><u class="g-mark" title="Compaction threshold"></u></div>
+      <div class="g-legend"><span><i class="c1"></i>summary</span><span><i class="c2"></i>conversation</span><span><i class="c3"></i>free</span></div>
+    </section>
+    <section class="g-card">
+      <h3 class="g-ch">Budget &amp; compaction</h3>
+      <div class="g-set"><div class="g-set-h"><label for="s-budget">Context budget</label><span class="g-pill" id="s-budget-v"></span></div><input type="range" id="s-budget" min="1024" max="6144" step="1"><p class="g-set-d">How many tokens this chat may use. A smaller budget compacts sooner.</p><p class="g-set-d g-warn" id="s-budget-warn" hidden>Small budgets leave little room after the system prompt, the summary and the kept exchanges, so compaction may not be able to help. Around 2,000 or more works best.</p></div>
+      <div class="g-set"><div class="g-set-h"><label for="s-compact-at">Compact at</label><span class="g-pill" id="s-compact-at-v"></span></div><input type="range" id="s-compact-at" min="40" max="95" step="5"><p class="g-set-d">Fold older messages into a summary when usage reaches this share of the budget.</p></div>
+      <div class="g-set"><div class="g-set-h"><label for="s-keep">Keep verbatim</label><span class="g-pill" id="s-keep-v"></span></div><input type="range" id="s-keep" min="1" max="6" step="1"><p class="g-set-d">The latest exchanges stay word-for-word.</p></div>
+      <label class="g-switch"><input type="checkbox" id="s-auto"><span class="g-knob"></span><span class="g-sw-t"><b>Auto-compact</b><small>Run compaction for me before a message won’t fit</small></span></label>
+      <button class="btn btn-sm g-wide" id="g-compact-now" type="button"><i class="bi bi-archive"></i> Compact now</button>
+    </section>
+    <section class="g-card">
+      <h3 class="g-ch">Add context</h3>
+      <p class="g-set-d" style="margin-top:0">Give the model background without asking it to reply — it uses <code>session.append()</code>.</p>
+      <textarea id="s-append" rows="3" placeholder="Paste notes or a document the model should know…" aria-label="Context to append"></textarea>
+      <button class="btn btn-sm g-wide" id="g-append-btn" type="button"><i class="bi bi-plus-square"></i> Append to context</button>
+    </section>
+  </div>
+
+  <div class="g-pane" data-pane="model" hidden>
+    <section class="g-card" id="s-engine"></section>
+    <section class="g-card"><h3 class="g-ch">Persona</h3><div id="s-personas" class="g-personas" role="radiogroup" aria-label="Persona"></div>
+      <div class="g-set"><div class="g-set-h"><label for="s-system">System prompt</label></div><textarea id="s-system" rows="6"></textarea><p class="g-set-d">Editing it makes this chat’s persona custom. Applies from the next message.</p></div></section>
+    <section class="g-card"><h3 class="g-ch">Language</h3><div class="g-two">
+      <div class="g-set"><div class="g-set-h"><label for="s-lang-in">Input</label></div><select id="s-lang-in"></select></div>
+      <div class="g-set"><div class="g-set-h"><label for="s-lang-out">Output</label></div><select id="s-lang-out"></select></div></div></section>
+    <section class="g-card"><h3 class="g-ch">Sampling</h3>
+      <div class="g-set"><div class="g-set-h"><label for="s-sampling">Sampling mode</label></div><select id="s-sampling"><option value="">default</option></select><p class="g-set-d" id="s-sampling-note"></p></div>
+      <div id="s-params" hidden><div class="g-set"><div class="g-set-h"><label for="s-topk">topK</label><span class="g-pill" id="s-topk-v"></span></div><input type="range" id="s-topk" min="1" max="128" step="1"></div>
+      <div class="g-set"><div class="g-set-h"><label for="s-temp">temperature</label><span class="g-pill" id="s-temp-v"></span></div><input type="range" id="s-temp" min="0" max="2" step="0.05"></div></div>
+      <label class="g-switch"><input type="checkbox" id="s-stream"><span class="g-knob"></span><span class="g-sw-t"><b>Stream replies</b><small>Show text as it is generated (promptStreaming)</small></span></label></section>
+  </div>
+
+  <div class="g-pane" data-pane="output" hidden>
+    <section class="g-card"><h3 class="g-ch">Display</h3>
+      <label class="g-switch"><input type="checkbox" id="s-wrap"><span class="g-knob"></span><span class="g-sw-t"><b>Wrap long lines</b><small>Wrap code blocks instead of scrolling them sideways</small></span></label>
+      <label class="g-switch"><input type="checkbox" id="s-autoscroll"><span class="g-knob"></span><span class="g-sw-t"><b>Follow new text</b><small>Keep the newest reply in view while it streams. Scroll up to pause it at any time</small></span></label>
+      <p class="g-set-d">These apply to every chat in this browser.</p></section>
+    <section class="g-card"><h3 class="g-ch">Structured output</h3>
+      <div class="g-set"><div class="g-set-h"><label for="s-c-mode">Constrain replies with</label></div><select id="s-c-mode"><option value="none">Nothing</option><option value="schema">JSON Schema</option><option value="regex">Regular expression</option></select></div>
+      <div class="g-set" id="s-c-preset-box"><div class="g-set-h"><label for="s-c-preset">Preset</label></div><select id="s-c-preset"></select></div>
+      <textarea id="s-c-text" rows="9" spellcheck="false" aria-label="Constraint"></textarea><div id="s-c-status" class="g-note"></div>
+      <label class="g-switch" id="s-c-omit-box"><input type="checkbox" id="s-c-omit"><span class="g-knob"></span><span class="g-sw-t"><b>Omit the schema from input</b><small>omitResponseConstraintInput — saves context</small></span></label>
+      <p class="g-set-d">Sent with every message in this chat.</p></section>
+    <section class="g-card"><h3 class="g-ch">Prefill</h3><div class="g-set"><div class="g-set-h"><label for="s-prefill">Start the reply with</label></div><input type="text" id="s-prefill" placeholder="e.g. ```json"><p class="g-set-d">The model continues from this text (<code>prefix: true</code>).</p></div></section>
+  </div>
+
+  <div class="g-pane" data-pane="agent" hidden>
+    <section class="g-card"><h3 class="g-ch">Agent</h3>
+      <label class="g-switch"><input type="checkbox" id="s-tools-on"><span class="g-knob"></span><span class="g-sw-t"><b>Use tools in this chat</b><small>Before answering, the model can calculate, look things up or check this site, then answer with the results</small></span></label>
+      <div class="g-set"><div class="g-set-h"><label for="s-tools-steps">Most tool calls per message</label><span class="g-pill" id="s-tools-steps-v"></span></div><input type="range" id="s-tools-steps" min="1" max="4" step="1"></div>
+      <p class="g-set-d">Chrome has no built-in tool calling yet, so this page runs the loop itself: a short helper session picks tools as structured JSON, the page runs them, and the chat answers with the results. A small model sometimes picks the wrong tool — each call is shown above the answer so you can see what happened.</p></section>
+    <section class="g-card" id="s-tools-list"></section>
+    <section class="g-card"><h3 class="g-ch">Internet</h3>
+      <label class="g-switch"><input type="checkbox" id="s-net"><span class="g-knob"></span><span class="g-sw-t"><b>Allow internet tools</b><small>Off by default. The model itself never goes online</small></span></label>
+      <p class="g-set-d">With this on, a tool may send <em>its own query</em> (a place name, a search term) to the site shown on the tool. Your messages and chats never leave this device. “Weather here” asks your browser for your location first — you can say no — and sends only rounded coordinates (about 1 km) to Open-Meteo. Every request is listed here.</p>
+      <ul id="s-netlog" class="g-netlog"></ul><button class="g-link" id="g-netclear" type="button">clear log</button></section>
+  </div>
+
+  <div class="g-pane" data-pane="info" hidden>
+    <section class="g-card"><h3 class="g-ch">Diagnostics</h3><ul id="g-diag" class="g-diag"></ul><button class="btn btn-sm g-wide" id="g-recheck" type="button"><i class="bi bi-arrow-repeat"></i> Re-check</button></section>
+    <section class="g-card"><h3 class="g-ch">Embed this chat</h3><p class="g-set-d" style="margin-top:0">Drop it into any page. <code>?embed=1</code> hides the site chrome; <code>persona</code>, <code>q</code>, <code>send=1</code> and <code>chat=new</code> also work.</p><div class="g-code-sm" id="s-share"></div><button class="btn btn-sm g-wide" id="g-copy-share" type="button"><i class="bi bi-clipboard"></i> Copy embed code</button></section>
+    <section class="g-card"><h3 class="g-ch">Add AI to any page</h3><p class="g-set-d" style="margin-top:0">Load <code>/js/nano.js</code> and <code>/css/nano.css</code>, then add an attribute. Without a local model the page stays exactly as it was.</p>
+      <div class="g-code-sm">&lt;div data-nano-greeting&gt;…bio…&lt;/div&gt;   personal welcome + chat
+&lt;div class="sheet" data-nano-gallery&gt;   summarize a gallery
+document.addEventListener("wdm:lightbox", …)   describe a photo</div></section>
+  </div>
+</aside>
+<div class="g-scrim" id="g-scrim"></div>
+</div>
+
+</main>
+<footer class="foot"><div class="wrap foot-in">
+  <span>© 2026 Will Mercer · Hammond, LA · made with 💖 by VII</span>
+  <span><a href="https://status.wdmvii.com" target="_blank" rel="noopener">status</a> · <a href="https://blog.wdmvii.com" target="_blank" rel="noopener">blog</a> · <a href="https://github.com/r0aringthunder" target="_blank" rel="noopener">github</a> · press <kbd>/</kbd> to search</span>
+</div></footer>
+<script src="/js/site.js?v=20261129191247"></script>
+<script src="/js/gallery.js?v=20261129191247" defer></script>
+<script src="/js/posthog.js?v=20261129191247"></script>
+<script src="/js/gemini-md.js?v=20261129191247" defer></script>
+<script src="/js/hf-models.js?v=20261129191247" defer></script>
+<script src="/js/nano-engine.js?v=20261129191247" defer></script>
+<script src="/js/nano.js?v=20261129191247" defer></script>
+<script src="/js/gemini-store.js?v=20261129191247"></script><script src="/js/nano-media.js?v=20261129191247" defer></script><script src="/js/nano-tools.js?v=20261129191247" defer></script><script src="/js/nano-tool-ui.js?v=20261129191247" defer></script><script src="/js/gemini.js?v=20261129191247" defer></script>
+</body>
+</html>

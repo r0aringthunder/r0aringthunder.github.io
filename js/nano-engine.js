@@ -22,6 +22,7 @@
   function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function dom(name, msg, extra) { var e = new DOMException(msg, name); if (extra) Object.assign(e, extra); return e; }
   function log(host, what) { try { if (window.NanoTools && NanoTools.log) NanoTools.log(host, what); } catch (e) {} }
+  E.pref = pref; E.setPref = function (k, v) { setPref(k, v); E.refresh(); };
   var listeners = {};
   E.on = function (t, f) { (listeners[t] = listeners[t] || []).push(f); };
   function emit(t, d) { (listeners[t] || []).forEach(function (f) { try { f(d); } catch (e) {} }); }
