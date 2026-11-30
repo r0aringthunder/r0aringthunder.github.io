@@ -176,6 +176,34 @@
   }
   function validate(c, text) { if (c instanceof RegExp) { if (!new RegExp("^(?:" + c.source + ")$", c.flags.replace("g", "")).test(text.trim())) throw new Error("The reply must match " + c.source + "."); return text.trim(); } var j = jsonOf(text); check(c, j); return JSON.stringify(j); }
 
+  /* ---------- reasoning models: keep the thinking out of the chat ----------
+     Qwen3, DeepSeek-R1 and friends write "<think> … </think>" before the answer. Only the answer is shown. For models that always think (tag "reasoning") the
+     template has usually opened the block already, so everything up to "</think>" is hidden. If a reply never closes it, the raw text is shown rather than nothing. */
+  function stripThink(text, assumeOpen) {
+    var t = String(text), i = t.indexOf("</think>");
+    if (i > -1 && (assumeOpen || t.indexOf("<think>") === -1 || t.indexOf("<think>") > i)) t = t.slice(i + 8);
+    else if (t.indexOf("<think>") > -1) { var j = t.indexOf("</think>"); t = j > -1 ? t.slice(0, t.indexOf("<think>")) + t.slice(j + 8) : t; }
+    return t.replace(/^\s+/, "");
+  }
+  /** A streaming version: `push(delta)` forwards only answer text to `emit`. */
+  function thinkFilter(emit, assumeOpen) {
+    var buf = "", raw = "", open = !!assumeOpen, closed = false, plain = true;
+    return {
+      push: function (d) {
+        raw += d; buf += d;
+        for (;;) {
+          if (open) { var i = buf.indexOf("</think>"); if (i < 0) { buf = buf.slice(-8); return; } buf = buf.slice(i + 8).replace(/^\s+/, ""); open = false; closed = true; continue; }
+          var j = buf.indexOf("<think>"); if (j > -1) { if (j > 0) { emit(buf.slice(0, j)); plain = false; } buf = buf.slice(j + 7); open = true; continue; }
+          var k = buf.lastIndexOf("<"); if (k > -1 && buf.length - k < 7 && "<think>".indexOf(buf.slice(k)) === 0) { if (k > 0) { emit(buf.slice(0, k)); plain = false; } buf = buf.slice(k); return; }
+          if (buf) { emit(buf); plain = false; } buf = ""; return;
+        }
+      },
+      /** Called when the reply ends. A block that never closed means the model answered without thinking: show what it wrote. */
+      end: function () { if (open && !closed && plain) emit(raw.replace(/<\/?think>/g, "").replace(/^\s+/, "")); }
+    };
+  }
+  function isReasoner(model) { return !!(model && model.tags && model.tags.indexOf("reasoning") > -1); }
+
   /* ---------- a session, shaped like Chrome's ---------- */
   var SAMPLING = { "most-predictable": 0, "predictable": 0.3, "slightly-predictable": 0.5, "balanced": 0.7, "slightly-creative": 0.9, "creative": 1.1, "most-creative": 1.3 };
   function norm(role, content) {
@@ -194,7 +222,7 @@
   HFSession.prototype._alive = function () { if (this.dead) throw dom("InvalidStateError", "Failed to execute on 'LanguageModel': The model execution session has been destroyed."); };
   HFSession.prototype.destroy = function () { this.dead = true; };
   HFSession.prototype._msgs = function (extra) { var m = []; if (this.sys) m.push({ role: "system", content: this.sys }); return m.concat(this.hist, extra || []); };
-  HFSession.prototype._count = async function (msgs, gen) { await ensureWithConsent("llm"); return (await call({ type: "count", messages: msgs, generation: !!gen })).n; };
+  HFSession.prototype._count = async function (msgs, gen) { await ensureWithConsent("llm"); return (await call({ type: "count", messages: msgs, generation: !!gen, noThink: !!this.model.noThink })).n; };
   HFSession.prototype.measureContextUsage = async function (input, o) {
     this._alive(); var n = norm("user", typeof input === "string" ? input : (Array.isArray(input) && input[0] ? input[0].content : "")), text = n.text + (o && o.responseConstraint && !o.omitResponseConstraintInput ? "\n\n" + constraintText(o.responseConstraint) : "");
     return Math.max(1, (await this._count(this._msgs([{ role: "user", content: text }]))) - (await this._count(this._msgs())));
@@ -207,7 +235,7 @@
 
   /** The one step that differs per engine: turn the prepared messages into reply text. */
   HFSession.prototype._gen = async function (msgs, params, prefill, constraint, signal, onDelta) {
-    return (await call({ type: "generate", messages: msgs, params: params, prefill: prefill }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, null, signal)).text;
+    return (await call({ type: "generate", messages: msgs, params: params, prefill: prefill, noThink: !!this.model.noThink }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, null, signal)).text;
   };
   HFSession.prototype._llmLoaded = function () { return !!W.loaded.llm; };
 
@@ -222,7 +250,7 @@
     var msgs = this._msgs([{ role: "user", content: userText }]), reserve = Math.min(384, Math.floor(this.contextWindow / 4)), n = turn.images.length ? 0 : await this._count(msgs, true);   // a picture question goes to the vision model, which reads only the question
     while (n + reserve > this.contextWindow && this.hist.length >= 2) { this.hist.splice(0, 2); msgs = this._msgs([{ role: "user", content: userText }]); n = await this._count(msgs, true); this._emit("contextoverflow"); }
     if (n + 64 > this.contextWindow) throw dom("QuotaExceededError", "The input is too large for the model's context window.", { requested: n, contextWindow: this.contextWindow });
-    var params = { max_new_tokens: Math.max(64, Math.min(HF.device.mobile ? 320 : 512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95, repetition_penalty: 1.1 };
+    var reason = isReasoner(this.model), params = { max_new_tokens: Math.max(64, Math.min(reason ? 1536 : HF.device.mobile ? 320 : 512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95, repetition_penalty: 1.1 };
     var text = "", tries = 0, pending = msgs;
     for (;;) {
       var out;
@@ -230,10 +258,11 @@
         await ensureWithConsent("vlm", signal);
         out = (await call({ type: "vlm", image: turn.images[0], prompt: userText, params: params }, function (m) { if (m.type === "token" && !constraint && onDelta) onDelta(m.text); }, null, signal)).text;
       } else {
-        out = await this._gen(pending, params, prefill, constraint, signal, !constraint && onDelta ? onDelta : null);
+        var filt = !constraint && onDelta ? thinkFilter(onDelta, reason) : null;
+        out = await this._gen(pending, params, prefill, constraint, signal, filt ? filt.push : null); if (filt) filt.end();
       }
       if (signal && signal.aborted) throw dom("AbortError", "Aborted");
-      text = (prefill || "") + out;
+      text = (prefill || "") + stripThink(out, reason);
       if (!constraint) break;
       try { text = validate(constraint, text); break; }
       catch (e) { if (++tries > 2) { break; } pending = pending.concat([{ role: "assistant", content: text }, { role: "user", content: e.message + " Reply again with ONLY the corrected value." }]); prefill = null; }
@@ -362,7 +391,7 @@
     if (prefill) { var last = out[out.length - 1]; last.content += "\n\nBegin your reply with exactly: " + prefill; }   // WebLLM can't continue a half-written reply, so ask for it
     var chars = 0; out.forEach(function (m) { chars += String(m.content).length + 12; });
     var p = { temperature: params.do_sample ? params.temperature : 0, top_p: params.top_p, max_tokens: params.max_new_tokens, repetition_penalty: params.repetition_penalty }, r;
-    try { r = await wlCall({ type: "generate", messages: out, params: p, schema: constraint && !(constraint instanceof RegExp) ? JSON.stringify(constraint) : null }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, signal); }
+    try { r = await wlCall({ type: "generate", messages: out, params: p, schema: constraint && !(constraint instanceof RegExp) ? JSON.stringify(constraint) : null, think: model.think }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, signal); }
     catch (e) { if (e && e.name === "ContextWindowSizeExceededError") throw dom("QuotaExceededError", "The input is too large for the model's context window.", { requested: this.contextUsage, contextWindow: this.contextWindow }); throw e; }
     if (r.usage && r.usage.prompt_tokens > 20) WLW.ratio = Math.max(1.5, Math.min(8, WLW.ratio * 0.5 + (chars / r.usage.prompt_tokens) * 0.5));
     var text = r.text; if (prefill && text.indexOf(prefill) === 0) text = text.slice(prefill.length); return text;

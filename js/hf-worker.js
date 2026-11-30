@@ -88,7 +88,7 @@ function tokenCount(tok, text) {
 }
 async function count(m) {
   if (!S.llm) throw new Error("No chat model is loaded.");
-  var tok = S.llm.tokenizer, text = tok.apply_chat_template(m.messages, { tokenize: false, add_generation_prompt: !!m.generation });
+  var tok = S.llm.tokenizer, text = tok.apply_chat_template(m.messages, m.noThink && m.generation ? { tokenize: false, add_generation_prompt: true, enable_thinking: false } : { tokenize: false, add_generation_prompt: !!m.generation });
   post(m.id, "done", { n: tokenCount(tok, text) });
 }
 
@@ -103,7 +103,8 @@ async function generate(m) {
   if (!S.llm) throw new Error("No chat model is loaded.");
   var tok = S.llm.tokenizer, text = "", Stop = TF.InterruptableStoppingCriteria, stop = Stop ? new Stop() : null; cur = { stop: stop, aborted: false };
   // With a prefill the prompt is rendered to text and the prefill appended, so the model continues from it.
-  var input = m.prefill != null ? tok.apply_chat_template(m.messages, { tokenize: false, add_generation_prompt: true }) + m.prefill : m.messages;
+  // `noThink` (Qwen3 and friends): render the prompt ourselves so the template can be told not to open a thinking block.
+  var input = m.prefill != null || m.noThink ? tok.apply_chat_template(m.messages, m.noThink ? { tokenize: false, add_generation_prompt: true, enable_thinking: false } : { tokenize: false, add_generation_prompt: true }) + (m.prefill || "") : m.messages;
   var streamer = new TF.TextStreamer(tok, { skip_prompt: true, skip_special_tokens: true, callback_function: function (t) { if (cur && cur.aborted) return; text += t; post(m.id, "token", { text: t }); } });
   try {
     var opts = sampling(m.params); opts.streamer = streamer; if (stop) opts.stopping_criteria = stop;

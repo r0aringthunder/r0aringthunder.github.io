@@ -51,6 +51,7 @@ async function generate(m) {
   const p = m.params || {};
   const req = { messages: m.messages, stream: true, stream_options: { include_usage: true }, temperature: p.temperature != null ? p.temperature : 0.7, top_p: p.top_p || 0.95, max_tokens: p.max_tokens || 512 };
   if (p.repetition_penalty) req.repetition_penalty = p.repetition_penalty;
+  if (m.think === false) req.extra_body = { enable_thinking: false };   // Qwen3: skip the thinking block instead of generating and hiding it
   if (m.schema) req.response_format = { type: "json_object", schema: m.schema };   // constrained decoding, so the reply always parses
   cur = { aborted: false }; let text = "", usage = null, finish = "";
   const run = async r => {
