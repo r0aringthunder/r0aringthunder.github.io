@@ -106,9 +106,9 @@
     try { localStorage.setItem(GUARD, JSON.stringify({ kind: kind, id: id, device: plan.device })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
       var pend = null, tmr = 0;   // coalesce progress to ~8 updates a second so the page is never flooded
-      function flushP() { tmr = 0; var m = pend; pend = null; if (!m) return; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); }
+      function flushP() { tmr = 0; var m = pend; pend = null; if (!m) return; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total, note: m.note || "" }); }
       if (kind === "llm" && W.loaded.llm && W.loaded.llm !== key) { E.stopWorker(); }   // a different chat model: end the worker so the old one's memory is certainly released
-      try { await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; pend = m; if (!tmr) tmr = setTimeout(flushP, 120); } }, null, signal); }
+      try { await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype, size: plan.bytes }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; pend = m; if (!tmr) tmr = setTimeout(flushP, 120); } }, null, signal); }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
       W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); HF.markWarm(); HF.persist(); if (!cached) emit("cached", { model: model });
       if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
@@ -116,7 +116,8 @@
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
         if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); try { caches.open(HF.CACHE).then(function (ch) { return ch.delete("https://huggingface.co/" + id + "/resolve/main/onnx/model_" + plan.dtype + ".onnx"); }); } catch (x) {} /* the GPU weights are useless on this device: free the space */ E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
       }
-    } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
+    } catch (e) { throw hfFriendly(e, model); }
+    finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: model, plan: plan };
   };
   /* Crash guard: a marker is set while a model loads. If it is still there on the next visit, the tab died mid-load (out of memory,
@@ -134,6 +135,14 @@
     else E.crashNote = "Loading " + nm + " ran out of memory on this device. Try a different browser, or close other tabs and apps first.";
     setPref("hf", c);
   })();
+  /** Plain-language versions of what goes wrong when a model downloads or loads. */
+  function hfFriendly(e, m) {
+    var msg = String((e && e.message) || e), name = (e && e.name) || "Error", out = null;
+    if (name === "AbortError" || name === "QuotaExceededError" || name === "NotSupportedError") return e;
+    if (/network error|failed to fetch|networkerror|HTTP 5\d\d|HTTP 429|HTTP 408|incomplete download|load failed|timed out|aborted/i.test(msg)) out = ["NetworkError", "The download was interrupted. Tap “try again” and it picks up where it stopped — files already saved aren’t downloaded twice. (" + msg.slice(0, 120) + ")"];
+    else if (/out of memory|oom|device.*lost|allocate|GPUOutOfMemory|bad_alloc|Aborted\(\)/i.test(msg)) out = ["OutOfMemory", "This device ran out of memory loading " + m.name + ". Close other tabs and apps and try again, or choose a smaller model."];
+    if (!out) return e; var x = new Error(out[1]); x.name = out[0]; return x;
+  }
   /** Is this plausible language? Garbage from a broken GPU path is mostly digits and symbols. */
   function sane(t) { t = String(t || "").trim(); if (t.length < 3) return false; var letters = (t.match(/[A-Za-z\u00C0-\u024F ]/g) || []).length; return letters / t.length > 0.7 && /[A-Za-z]{2,}/.test(t); }
   /** Asks before fetching a model mid-chat (voice or vision). The page may replace E.consent with something nicer. */
@@ -347,27 +356,48 @@
     return { model: m.id };
   };
   E.setWlConf = function (patch) { setPref("wl", Object.assign({}, pref("wl", {}), patch)); E.refresh(); };
+  /** Plain-language versions of what goes wrong when a big model downloads or loads. */
+  function wlFriendly(e, m, saved) {
+    var msg = String((e && e.message) || e), name = (e && e.name) || "Error", out = null;
+    if (name === "AbortError" || name === "QuotaExceededError" || name === "NotSupportedError") return e;
+    if (/network error|failed to fetch|networkerror|HTTP 5\d\d|HTTP 429|HTTP 408|incomplete download|load failed|timed out|aborted/i.test(msg)) out = ["NetworkError", "The download was interrupted" + (saved > 0.02 ? " — " + Math.round(saved * 100) + "% is saved on this device" : "") + ". Tap “try again” and it picks up where it stopped. (" + msg.slice(0, 120) + ")"];
+    else if (/out of memory|oom|device.*lost|createbuffer|allocate|maxbuffersize|exceeds.*limit|GPUOutOfMemory|Device was lost/i.test(msg)) out = ["OutOfMemory", "Your graphics card ran out of memory loading " + m.name + " (it needs about " + (HF.wlPlan(m).vram / 1000).toFixed(1) + " GB of video memory). Close other tabs and apps and try again, or choose a smaller model."];
+    else if (/quota|storage|disk/i.test(msg)) out = ["QuotaExceededError", "There isn’t enough free space in this browser to save " + m.name + ". Free some space or choose a smaller model."];
+    if (!out) return e; var x = new Error(out[1]); x.name = out[0]; return x;
+  }
+  var wlFlight = null;   // a load in progress: asking again joins it (a second load would restart the first from 0%)
   /** Loads the chosen model onto the GPU (downloading it first if needed); `progress(0..1)` reports it. */
-  E.wlEnsure = async function (progress, signal) {
+  E.wlEnsure = function (progress, signal) {
+    var id = E.wlConf().model; if (wlFlight && wlFlight.id === id) { if (progress) wlFlight.fns.push(progress); return wlFlight.p; }
+    var f = wlFlight = { id: id, fns: progress ? [progress] : [] };
+    f.p = wlLoad(function (v) { f.fns.forEach(function (fn) { try { fn(v); } catch (e) {} }); }, signal).then(function (r) { if (wlFlight === f) wlFlight = null; return r; }, function (e) { if (wlFlight === f) wlFlight = null; throw e; });
+    return f.p;
+  };
+  async function wlLoad(progress, signal) {
     await HF.detect(); var c = E.wlConf(), m = HF.wlById(c.model), plan = HF.wlPlan(m), pm = { id: m.id, name: m.name, kind: "llm" };
     if (!plan.modelId) throw dom("NotSupportedError", m.name + " needs a GPU feature this device doesn’t have.");
     if (WLW.loaded === plan.modelId && WLW.w) return { model: m, plan: plan };
-    var cached = await HF.wlIsCached(m.id);
+    var cached = await HF.wlIsCached(m.id), saved = HF.wlPartial()[m.id] || 0;
     if (!cached) HF.persist();
     if (!cached && !(await HF.probe(true))) throw dom("NetworkError", "You’re offline — " + m.name + " hasn’t been downloaded to this device yet, so it needs a connection once. Downloaded models work with no connection at all.");
-    if (!cached) { log("huggingface.co", "downloading " + m.name + " (" + HF.fmtBytes(m.bytes) + ") — saved in your browser"); log("raw.githubusercontent.com", "GPU program for " + m.name); }
+    if (!cached) {   // is there room? (the browser reports what it will let this site keep)
+      var st = await HF.storage(), need = m.bytes * (1 - saved) * 1.08 + 250e6;
+      if (st.quota && st.quota - st.usage < need) throw dom("QuotaExceededError", "Not enough free space to save " + m.name + ": it needs about " + HF.fmtBytes(need) + " and this browser has " + HF.fmtBytes(Math.max(0, st.quota - st.usage)) + " left. Free some space or choose a smaller model.");
+      log("huggingface.co", "downloading " + m.name + " (" + HF.fmtBytes(m.bytes) + ") — saved in your browser"); log("raw.githubusercontent.com", "GPU program for " + m.name);
+    }
     var wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {}
     WLW.loading++; emit("loading", { kind: "llm", model: pm, cached: cached });
     try { localStorage.setItem(WL_GUARD, JSON.stringify({ id: m.id })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
       var pend = null, tmr = 0;
-      function flushP() { tmr = 0; var x = pend; pend = null; if (!x) return; if (progress) progress(x.loaded || 0); emit("progress", { kind: "llm", model: pm, loaded: x.loaded || 0, bytes: (x.loaded || 0) * m.bytes, total: m.bytes }); }
-      try { var r = await wlCall({ type: "load", model: plan.modelId }, function (x) { if (x.type === "progress") { pend = x; if (!tmr) tmr = setTimeout(flushP, 120); } }, signal); WLW.ctx = r.ctx || 4096; }
+      function flushP() { tmr = 0; var x = pend; pend = null; if (!x) return; if (progress) progress(x.loaded || 0); if (x.phase === "download") HF.wlSetPartial(m.id, x.loaded / 0.9); emit("progress", { kind: "llm", model: pm, loaded: x.loaded || 0, bytes: x.phase === "download" && x.bytes != null ? x.bytes : (x.loaded || 0) * m.bytes, total: x.phase === "download" && x.total ? x.total : m.bytes, phase: x.phase, note: x.note || "" }); }
+      try { var r = await wlCall({ type: "load", model: plan.modelId }, function (x) { if (x.type === "progress") { pend = x; if (!tmr || x.note) { clearTimeout(tmr); tmr = setTimeout(flushP, x.note ? 0 : 120); } } }, signal); WLW.ctx = r.ctx || 4096; }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
-      WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.markWarmWL(); HF.persist(); if (!cached) emit("cached", { model: pm });
-    } finally { WLW.loading = Math.max(0, WLW.loading - 1); try { localStorage.removeItem(WL_GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
+      WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.wlSetPartial(m.id, 0); HF.markWarmWL(); HF.persist(); if (!cached) emit("cached", { model: pm });
+    } catch (e) { throw wlFriendly(e, m, HF.wlPartial()[m.id] || 0); }
+    finally { WLW.loading = Math.max(0, WLW.loading - 1); try { localStorage.removeItem(WL_GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: m, plan: plan };
-  };
+  }
   /* Crash guard, as above: a marker is set while a WebLLM model loads and is still there on the next visit if the tab died (usually out of GPU memory). */
   document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") return; try { var g = JSON.parse(localStorage.getItem(WL_GUARD) || "null"); if (g) { g.bg = 1; localStorage.setItem(WL_GUARD, JSON.stringify(g)); } } catch (e) {} });
   (function () {

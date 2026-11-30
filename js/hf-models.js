@@ -228,9 +228,13 @@
     });
     if (dirty) wlSetRecs(r); return out;
   };
+  /** How much of each model's download is already on the device ({ id: 0..1 }), so an interrupted one can say "Resume 62%". */
+  var WLP = "gnano:wl-partial";
+  M.wlPartial = function () { try { return JSON.parse(localStorage.getItem(WLP) || "{}") || {}; } catch (e) { return {}; } };
+  M.wlSetPartial = function (id, f) { try { var r = M.wlPartial(); if (f > 0.01) r[id] = Math.min(0.99, f); else delete r[id]; localStorage.setItem(WLP, JSON.stringify(r)); } catch (e) {} };
   M.wlIsCached = async function (id) { return !!(await M.wlCached())[id]; };
   M.wlRemove = async function (id) {
-    var m = M.wlById(id), n = 0, r = wlRecs(); delete r[id]; wlSetRecs(r); if (!m || !window.caches) return 0;
+    var m = M.wlById(id), n = 0, r = wlRecs(); delete r[id]; wlSetRecs(r); M.wlSetPartial(id, 0); if (!m || !window.caches) return 0;
     var pre = [m.f16, m.f32].filter(Boolean).map(wlPrefix);
     for (var cn of [WL.MODEL_CACHE, WL.CONFIG_CACHE]) {
       try { var c = await caches.open(cn), keys = await c.keys(); await Promise.all(keys.map(function (rq) { if (pre.some(function (p) { return rq.url.indexOf(p) === 0; })) { n++; return c.delete(rq); } })); } catch (e) {}

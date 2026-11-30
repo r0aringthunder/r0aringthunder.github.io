@@ -22,9 +22,9 @@ self.onmessage = function (e) {
     the library fires an event per network chunk, and flooding the page with them is what makes phones stall. */
 function progressor(id, floor) {
   var files = {}, last = 0, best = 0;
-  function emit(loaded, bytes, total, file, force) {
+  function emit(loaded, bytes, total, file, force, note) {
     var now = Date.now(); loaded = Math.min(1, Math.max(best, loaded || 0)); best = loaded;
-    if (!force && now - last < 150) return; last = now; post(id, "progress", { loaded: loaded, bytes: bytes, total: total, file: file });
+    if (!force && now - last < 150) return; last = now; post(id, "progress", { loaded: loaded, bytes: bytes, total: total, file: file, note: note || "" });
   }
   var fn = function (p) {
     if (!p) return;
@@ -41,16 +41,44 @@ function progressor(id, floor) {
 /* Downloads the big weight file straight into the browser cache as a stream, so it never sits in memory while downloading
    (the library buffers the whole file, then copies it to cache: about twice the model size at peak). The library then finds it cached. */
 var SUF = { fp32: "", fp16: "_fp16", q8: "_quantized", int8: "_int8", uint8: "_uint8", q4: "_q4", q4f16: "_q4f16", bnb4: "_bnb4" };
+function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+/** One file into the cache with retries (backoff, a stall watchdog, a pause while offline, a size check). Resolves false if the file doesn't exist (404). */
+async function fetchInto(cache, url, hint, onBytes, note) {
+  for (var attempt = 1; ; attempt++) {
+    var ctl = new AbortController(), stall = 0, got = 0, kick = function () { clearTimeout(stall); stall = setTimeout(function () { ctl.abort(); }, 30000); };
+    try {
+      for (var t0 = Date.now(); self.navigator.onLine === false && Date.now() - t0 < 600000;) { note("Offline — waiting for the connection to come back…"); await wait(1500); }
+      kick(); var res = await fetch(url, { signal: ctl.signal });
+      if (res.status === 404) { clearTimeout(stall); return false; }
+      if (!res.ok) { var e = new Error("HTTP " + res.status); e.status = res.status; e.retryAfter = +res.headers.get("retry-after") || 0; throw e; }
+      var total = +res.headers.get("content-length") || +res.headers.get("x-linked-size") || 0;
+      var counter = new TransformStream({ transform: function (chunk, ctlr) { got += chunk.byteLength; onBytes(chunk.byteLength); kick(); ctlr.enqueue(chunk); } });
+      var headers = new Headers({ "content-type": res.headers.get("content-type") || "application/octet-stream" }); if (total) headers.set("content-length", String(total));
+      await cache.put(url, new Response(res.body.pipeThrough(counter), { status: 200, headers: headers })); clearTimeout(stall);
+      if (total && got !== total) { await cache.delete(url); throw new Error("incomplete download (" + got + " of " + total + " bytes)"); }
+      return true;
+    } catch (err) {
+      clearTimeout(stall); onBytes(-got);
+      if (attempt >= 8 || (err.status >= 400 && err.status < 500 && err.status !== 429 && err.status !== 408)) throw err;
+      note("Connection hiccup — retrying (" + attempt + " of 7)…"); await wait(err.retryAfter ? err.retryAfter * 1000 : Math.min(20000, 1000 * Math.pow(2, attempt - 1)) + Math.random() * 600);
+    }
+  }
+}
+/* Downloads the big weight files straight into the browser cache as a stream, so they never sit in memory while downloading
+   (the library buffers the whole file, then copies it to cache: about twice the model size at peak). The library then finds them cached.
+   Models over ~2 GB keep their weights in separate "_data" files; those are fetched too, each with retries, so one dropped connection doesn't cost the whole download. */
 async function prefetch(m, report) {
   if (!self.caches || SUF[m.dtype] === undefined) return;
-  var url = "https://huggingface.co/" + m.model + "/resolve/main/onnx/model" + SUF[m.dtype] + ".onnx", cache = await caches.open("transformers-cache");
-  if (await cache.match(url)) return;
-  var res; try { res = await fetch(url); } catch (e) { return; }              // offline / blocked: let the library report it properly
-  if (!res.ok || !res.body) return;
-  var total = +res.headers.get("content-length") || +res.headers.get("x-linked-size") || m.bytes || 0, got = 0;
-  var counter = new TransformStream({ transform: function (chunk, ctl) { got += chunk.byteLength; if (total) report(Math.min(0.97, got / total), got, total, "model", false); ctl.enqueue(chunk); } });
-  var headers = new Headers({ "content-type": res.headers.get("content-type") || "application/octet-stream" }); if (total) headers.set("content-length", String(total));
-  await cache.put(url, new Response(res.body.pipeThrough(counter), { status: 200, headers: headers }));
+  var base = "https://huggingface.co/" + m.model + "/resolve/main/onnx/model" + SUF[m.dtype] + ".onnx", cache = await caches.open("transformers-cache");
+  var names = [base]; for (var i = 0; i <= 12; i++) names.push(base + "_data" + (i ? "_" + i : ""));
+  var done = 0, total = m.size || 0, note = "", noteFn = function (t) { note = t; report(Math.min(0.97, total ? done / total : 0), done, total, "model", true, t); };
+  for (var k = 0; k < names.length; k++) {
+    if (await cache.match(names[k])) continue;
+    var ok;
+    try { ok = await fetchInto(cache, names[k], 0, function (n) { done += n; if (total) report(Math.min(0.97, done / total), done, total, "model", false, ""); }, noteFn); } catch (e) { if (k === 0) throw e; ok = false; }
+    if (k === 0 && !ok) return;   // not there: let the library report it properly
+    if (k > 0 && !ok) break;      // the numbered data files stop at the first missing one
+  }
 }
 
 async function handle(m) {

@@ -746,7 +746,12 @@
     return '<div class="g-r' + (sel ? " on" : "") + (block ? " block" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(m.name) + "</b>" + (rec ? '<u class="pick">recommended</u>' : "") + (have ? '<u class="ok">saved</u>' : "") + "</div><small>" + esc(block || fit.level === "warn" ? fit.why : m.blurb) + '</small><div class="g-r-meta"><span>' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "size unknown") + "</span><span>" + (plan.device === "webgpu" ? "GPU" : "CPU") + "</span>" + (have && !sel && !busy ? '<button type="button" class="g-link" data-act="del">remove</button>' : "") + "</div>" +
       '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + '</div><div class="g-r-act">' + act + "</div></div>";
   }
-  function dlText() { var p = sheet.dl; if (!p) return ""; return p.total ? Math.round(p.pct * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total) : "Starting…"; }
+  function dlText() {
+    var p = sheet.dl; if (!p) return ""; var pct = Math.round((p.pct || 0) * 100) + "%";
+    if (p.note) return p.note + " · " + pct;
+    if (p.phase === "load") return "Loading into graphics memory… " + pct;
+    return p.total ? pct + " · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total) : "Starting…";
+  }
   /** What it takes to start with no connection, as a checklist: the app, the model and its runtime, and the browser's promise to keep them.
       It redraws itself in place (see drawOffline) so saving never re-renders the whole sheet under the reader's finger. */
   /** The offline checklist: [label, ready?, what to do] for each thing a start with no connection needs. */
@@ -790,10 +795,15 @@
   var TAGNAME = { code: "Code", reasoning: "Reasoning", multilingual: "Multilingual", math: "Maths" };
   var RTNAME = { webllm: "WebLLM", hf: "Transformers.js", chrome: "Chrome" };
   /** The ways this model can run here, each with its size, fit, and whether it is already on the device. */
+  /** A model that isn't here yet needs room for what's left of it (plus working space). */
+  function roomFit(f, bytes, part, c, have) {
+    if (have || f.level === "block" || !isFinite(c.free) || !bytes) return f; var need = bytes * (1 - (part || 0)) * 1.08 + 250e6;
+    return c.free < need ? { level: "block", why: "Needs about " + HFM.fmtBytes(need) + " of free space; this browser has " + HFM.fmtBytes(Math.max(0, c.free)) + " left." } : f;
+  }
   function rtOpts(e, c) {
     var o = [], w, h, p, f;
-    if (e.wl) { w = e.wl; p = HFM.wlPlan(w); f = HFM.wlFit(w, p); o.push({ rt: "webllm", id: w.id, fit: f, bytes: w.bytes, where: "GPU", vram: p.vram, have: (c.wlCached[w.id] || 0) > 1e6, run: !!p.modelId && c.info.engine === "webllm" && c.info.id === p.modelId }); }
-    if (e.hf) { h = e.hf; p = HFM.plan(h, c.conf.device); f = HFM.fit(h, p); o.push({ rt: "hf", id: h.id, fit: f, bytes: p.bytes, where: p.device === "webgpu" ? "GPU" : "CPU", have: (c.cached[h.id] || 0) > 1e6, run: c.info.engine === "hf" && c.info.id === h.id }); }
+    if (e.wl) { w = e.wl; p = HFM.wlPlan(w); f = HFM.wlFit(w, p); var wh = (c.wlCached[w.id] || 0) > 1e6; f = roomFit(f, w.bytes, c.part[w.id], c, wh); o.push({ rt: "webllm", id: w.id, fit: f, bytes: w.bytes, part: c.part[w.id] || 0, where: "GPU", vram: p.vram, have: wh, run: !!p.modelId && c.info.engine === "webllm" && c.info.id === p.modelId }); }
+    if (e.hf) { h = e.hf; p = HFM.plan(h, c.conf.device); f = HFM.fit(h, p); var hh = (c.cached[h.id] || 0) > 1e6; f = roomFit(f, p.bytes, 0, c, hh); o.push({ rt: "hf", id: h.id, fit: f, bytes: p.bytes, where: p.device === "webgpu" ? "GPU" : "CPU", have: hh, run: c.info.engine === "hf" && c.info.id === h.id }); }
     return o;
   }
   /** Which runtime a tap on "Use" or "Get" means: your choice, else what's running, else what's saved, else the one that fits best (WebLLM first, since it is faster on a GPU). */
@@ -824,7 +834,9 @@
       : it.run ? '<span class="g-pill-btn on"><i class="bi bi-check2"></i> In use</span>'
       : it.blocked ? '<span class="g-pill-btn dis">Unavailable</span>'
       : it.have ? '<button type="button" class="g-pill-btn" data-act="use">Use</button>'
-      : '<button type="button" class="g-pill-btn pri" data-act="get"' + (HFM.isOffline() ? ' disabled title="Needs a connection"' : "") + '><i class="bi bi-download"></i> ' + (b.bytes ? HFM.fmtBytes(b.bytes) : "Get") + "</button>";
+      : pick.confirm === e.key ? '<button type="button" class="g-pill-btn pri" data-act="get"><i class="bi bi-download"></i> Start download</button>'
+      : '<button type="button" class="g-pill-btn pri" data-act="get"' + (HFM.isOffline() ? ' disabled title="Needs a connection"' : "") + '><i class="bi bi-' + (b.part ? "arrow-repeat" : "download") + '"></i> ' + (b.part ? "Resume " + Math.round(b.part * 100) + "%" : b.bytes ? HFM.fmtBytes(b.bytes) : "Get") + "</button>";
+    var confirm = pick.confirm === e.key && !it.have ? '<div class="g-confirm"><b>' + HFM.fmtBytes(b.bytes) + " download</b> — uses about " + HFM.fmtBytes(b.bytes) + " of disk" + (b.vram ? " and ~" + (b.vram / 1000).toFixed(1) + " GB of video memory" : "") + (isFinite(c.free) ? " (" + HFM.fmtBytes(Math.max(0, c.free)) + " free)" : "") + ". Best on Wi‑Fi. It resumes if interrupted, so you can close this page and come back.</div>" : "";
     var why = b.fit.level !== "ok" ? b.fit.why : e.blurb;
     var meta = it.chrome ? "<span>Built in</span><span>On-device</span>" : "<span>" + (b.bytes ? HFM.fmtBytes(b.bytes) : "size unknown") + "</span><span>" + b.where + '</span><span class="g-rt">' + RTNAME[b.rt] + "</span>";
     var tags = e.tags.map(function (t) { return '<u class="tg">' + (TAGNAME[t] || t) + "</u>"; }).join("");
@@ -837,7 +849,7 @@
         '<div class="g-r-ops">' + opts.filter(function (o) { return o.have && !o.run; }).map(function (o) { return '<button type="button" class="g-link" data-act="del" data-rt="' + o.rt + '">Remove ' + (opts.length > 1 ? RTNAME[o.rt] + " copy " : "") + "from this device</button>"; }).join("") + (e.custom ? '<button type="button" class="g-link" data-act="forget">Remove from my list</button>' : "") + "</div></div>";
     }
     return '<div class="g-r' + (it.run ? " on" : "") + (it.blocked ? " block" : "") + '" data-key="' + key + '" data-ids="' + esc(ids) + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(e.name) + "</b>" + (rec ? '<u class="pick">recommended</u>' : "") + (it.have && !it.chrome ? '<u class="ok">saved</u>' : "") + tags + "</div><small>" + esc(why) + '</small><div class="g-r-meta">' + meta + (it.chrome ? "" : '<button type="button" class="g-link" data-act="more" aria-expanded="' + open + '">' + (open ? "Hide details" : "Details") + "</button>") + "</div>" +
-      '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + more + '</div><div class="g-r-act">' + act + "</div></div>";
+      '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + confirm + more + '</div><div class="g-r-act">' + act + "</div></div>";
   }
   function group(title, hint, items, c) { return items.length ? '<div class="g-tg"><span>' + title + "</span><em>" + hint + "</em></div><div class=\"g-rows\">" + items.map(function (it) { return itemHtml(it, c); }).join("") + "</div>" : ""; }
   /** Redraws only the list (so typing in the search box never loses focus). */
@@ -889,8 +901,10 @@
     if (act === "hub") return hubSearch(pick.q.trim());
     if (act === "hubadd") { var id = row.dataset.hubid, cs = (conf.custom || []).slice(); if (cs.indexOf(id) < 0) cs.push(id); eng.setHfConf({ custom: cs }); toast(id.split("/").pop() + " added to your list."); return renderEngine(); }
     if (!it) return;
-    if (act === "more") { pick.open[it.e.key] = !pick.open[it.e.key]; return drawList(); }
+    if (act === "more") { pick.confirm = null; pick.open[it.e.key] = !pick.open[it.e.key]; return drawList(); }
     if (act === "rt") { pick.rt[it.e.key] = btn.dataset.rt; return drawList(); }
+    if (act === "get" && !it.chrome && !it.have && !it.b.part && it.b.bytes >= 1.5e9 && pick.confirm !== it.e.key) { pick.confirm = it.e.key; return drawList(); }   // big download: say what it costs first
+    pick.confirm = null;
     if (act === "use" || act === "get") return chooseModel(it);
     if (act === "cancel") { if (S.createCtl) S.createCtl.abort(); else { eng.stopWorker(); eng.stopWL(); } sheet.dl = null; return renderEngine(); }
     if (act === "del") { var o = it.opts.filter(function (x) { return x.rt === btn.dataset.rt; })[0]; if (!o) return; eng.stopWorker(); eng.stopWL(); await (o.rt === "webllm" ? HFM.wlRemove(o.id) : HFM.remove(o.id)); toast(it.e.name + " removed from this device."); return renderEngine(); }
@@ -900,7 +914,7 @@
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
     var body = $(".g-sheet-body", box), keep = body ? body.scrollTop : 0, open = {}, hadFocus = document.activeElement && document.activeElement.id === "g-pk-q"; $$("details[data-k]", box).forEach(function (x) { open[x.dataset.k] = x.open; });
     var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), wlCached = await HFM.wlCached(), st = await HFM.storage(), off = await HFM.offline(), d = HFM.device;
-    pick.ctx = { mode: mode, info: info, conf: conf, cached: cached, wlCached: wlCached, d: d };
+    pick.ctx = { mode: mode, info: info, conf: conf, cached: cached, wlCached: wlCached, d: d, part: HFM.wlPartial(), free: st.quota ? st.quota - st.usage : Infinity };
     var chromeOK = typeof window.LanguageModel !== "undefined", auto = mode === "auto", own = ownModel(info);
     var now = info.engine === "chrome" ? "Gemini Nano" : own ? esc(info.model) : "No model available";
     var nowSub = info.engine === "chrome" ? "Built into Chrome" : own ? RTNAME[info.engine] + " · " + (info.device === "webgpu" ? "your graphics card" : "your processor") : "";
@@ -956,7 +970,7 @@
   if (eng) {
     eng.on("loading", function (p) { sheet.dl = { id: p.model.id, kind: p.kind, pct: 0 }; if (sheet.open) renderEngine(); });
     eng.on("progress", function (p) {
-      sheet.dl = { id: p.model.id, kind: p.kind, pct: p.loaded || 0, bytes: p.bytes, total: p.total };
+      sheet.dl = { id: p.model.id, kind: p.kind, pct: p.loaded || 0, bytes: p.bytes, total: p.total, phase: p.phase, note: p.note };
       var tx = $("#g-dl-txt"); if (tx && p.total && p.kind === "llm") tx.textContent = dlText();
       var row = document.querySelector('.g-r[data-id="' + p.model.id + '"], .g-r[data-ids~="' + p.model.id + '"]'); if (!row) return;   // updated in place: no re-render, so nothing flickers
       var bar = $(".g-r-prog", row); bar.hidden = false; $("i", bar).style.width = Math.round((p.loaded || 0) * 100) + "%"; var pt = $(".g-r-pt", row); if (pt) pt.textContent = dlText();
