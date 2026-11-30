@@ -422,7 +422,7 @@
       if (toolsOn(chat)) {
         abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
         var routed = await NanoTools.route({
-          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal,
+          text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, noLLM: !(S.engine && S.engine.engine === "chrome"),
           create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
           onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); toBottom(); }   // cards add height: keep following them (unless the reader scrolled away)
         });
@@ -698,71 +698,93 @@
   async function switchEngine() {
     eng.refresh(); S.live.forEach(function (v, id) { drop(id); }); S.ready = false; booted2 = false; lock(true); await init(true); renderChat();
   }
+  /* ---------- the model switcher: one sheet for engine, models, downloads and storage ---------- */
+  var sheet = { open: false, dl: null };   // dl: { id, kind, pct, bytes, total } while a download runs
+  function fitOf(m, conf) { var plan = HFM.plan(m, conf.device); return { plan: plan, fit: HFM.fit(m, plan) }; }
+  function rowHtml(m, conf, cached, d) {
+    var x = fitOf(m, conf), plan = x.plan, fit = x.fit, sel = conf[m.kind] === m.id, have = (cached[m.id] || 0) > 1e6, busy = sheet.dl && sheet.dl.id === m.id, block = fit.level === "block";
+    var rec = m.recommendMobile && d.mobile || m.recommendDesktop && !d.mobile;
+    var act = busy ? '<button type="button" class="g-pill-btn" data-act="cancel">Cancel</button>'
+      : block ? '<span class="g-pill-btn dis">Too large</span>'
+      : have ? (sel ? '<span class="g-pill-btn on"><i class="bi bi-check2"></i> In use</span>' : '<button type="button" class="g-pill-btn" data-act="use">Use</button>')
+      : '<button type="button" class="g-pill-btn pri" data-act="get"><i class="bi bi-download"></i> ' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "Get") + "</button>";
+    return '<div class="g-r' + (sel ? " on" : "") + (block ? " block" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(m.name) + "</b>" + (rec ? '<u class="rec">recommended</u>' : "") + (have ? '<u class="ok">saved</u>' : "") + "</div><small>" + esc(block || fit.level === "warn" ? fit.why : m.blurb) + '</small><div class="g-r-meta"><span>' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "size unknown") + "</span><span>" + (plan.device === "webgpu" ? "GPU" : "CPU") + "</span>" + (have && !sel && !busy ? '<button type="button" class="g-link" data-act="del">remove</button>' : "") + "</div>" +
+      '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + '</div><div class="g-r-act">' + act + "</div></div>";
+  }
+  function dlText() { var p = sheet.dl; if (!p) return ""; return p.total ? Math.round(p.pct * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total) : "Starting…"; }
   async function renderEngine() {
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
-    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device;
-    var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '">' + m[1] + "</button>"; }).join("");
-    var h = '<div class="g-sheet-h"><b>Models</b><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" + (eng.crashNote ? '<p class="g-set-d g-warnnote"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
-      '<p class="g-set-d">' + (info.engine === "chrome" ? "Using <b>Chrome’s built-in Gemini Nano</b>." : info.engine === "hf" ? "Using <b>" + esc(info.model) + "</b> in this browser (" + (info.device === "webgpu" ? "WebGPU" : "CPU") + "). " : "No engine available.") +
-      ' Auto uses Chrome’s model when this browser has one, otherwise the in-browser models below — which also work on phones and other browsers.</p>' +
-      '<div class="g-dev"><span class="' + (d.webgpu ? "ok" : "warn") + '"><i class="bi bi-gpu-card"></i> ' + (d.webgpu ? "WebGPU" : "no WebGPU — CPU") + "</span><span><i class=\"bi bi-" + (d.mobile ? "phone" : "laptop") + '"></i> ' + (d.mobile ? "mobile" : "desktop") + "</span>" + (d.memoryGB ? "<span><i class=\"bi bi-memory\"></i> ≥" + d.memoryGB + " GB RAM</span>" : "") + "</div>";
-    var groups = [["llm", "Chat models"], ["vlm", "Vision (images)"], ["asr", "Speech (voice → text)"]];
-    h += '<h3 class="g-ch" style="margin-top:6px">In-browser models</h3><p class="g-set-d" style="margin-top:-4px">Open models from Hugging Face, run by Transformers.js. Downloaded once to this browser, then offline. Nothing you type leaves your device.</p>';
-    groups.forEach(function (g) {
-      var list = HFM.catalog.filter(function (m) { return m.kind === g[0]; }); if (!list.length) return;
-      h += '<div class="g-tg"><span>' + g[1] + "</span></div>";
-      list.forEach(function (m) {
-        var plan = HFM.plan(m, conf.device), sel = conf[m.kind] === m.id, have = (cached[m.id] || 0) > 1e6, big = d.mobile && plan.bytes > 600e6;
-        h += '<div class="g-mrow' + (sel ? " on" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><button type="button" class="g-pick" data-act="pick" aria-pressed="' + sel + '" aria-label="Use ' + esc(m.name) + '"><i class="bi bi-' + (sel ? "record-circle-fill" : "circle") + '"></i></button>' +
-          '<div class="g-minfo"><b>' + esc(m.name) + '</b><small>' + esc(m.blurb) + "</small><div class=\"g-mtags\">" + (plan.bytes ? "<span>" + HFM.fmtBytes(plan.bytes) + "</span>" : "") + "<span>" + (plan.device === "webgpu" ? "WebGPU" : "CPU") + " · " + plan.dtype + "</span>" + (m.recommendMobile && d.mobile || m.recommendDesktop && !d.mobile ? '<span class="rec">recommended</span>' : "") + (big ? '<span class="warn">large for a phone</span>' : "") + '</div><div class="g-mprog" hidden><i></i></div></div>' +
-          '<div class="g-mact">' + (have ? '<span class="ok"><i class="bi bi-check2-circle"></i> saved</span><button type="button" class="g-link" data-act="del">remove</button>' : '<button type="button" class="btn btn-sm" data-act="get"><i class="bi bi-download"></i> ' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "get") + "</button>") + "</div></div>";
-      });
-    });
-    h += '<div class="g-set" style="margin-top:8px"><div class="g-set-h"><label for="s-hf-device">Run on</label></div><select id="s-hf-device"><option value="auto">Auto (WebGPU if available)</option><option value="webgpu">WebGPU (GPU)</option><option value="wasm">CPU (WebAssembly)</option></select></div>' +
-      '<div class="g-set"><div class="g-set-h"><label for="s-hf-custom">Add a model</label></div><div class="g-addrow"><input type="text" id="s-hf-custom" placeholder="org/name-ONNX" spellcheck="false"><button type="button" class="btn btn-sm" id="s-hf-add">add</button></div><p class="g-set-d">Any Transformers.js-compatible text-generation repo on Hugging Face (ONNX weights).</p></div>' +
-      '<p class="g-set-d">Storage: ' + HFM.fmtBytes(st.usage) + " used" + (st.quota ? " of " + HFM.fmtBytes(st.quota) : "") + (st.persisted ? " · kept (persistent)" : ' · <button type="button" class="g-link" id="s-hf-persist">ask the browser to keep it</button>') + "</p>";
-    box.innerHTML = h; $("#s-hf-device").value = conf.device; $("[data-close]", box).addEventListener("click", closeModelMenu);
-    $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { eng.setPref("engine", b.dataset.mode); switchEngine(); }); });
-    $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine(); });
+    var body = $(".g-sheet-body", box), keep = body ? body.scrollTop : 0, open = {}; $$("details", box).forEach(function (x) { open[x.dataset.k] = x.open; });
+    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device, chromeOK = typeof window.LanguageModel !== "undefined";
+    var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { var off = m[0] === "chrome" && !chromeOK; return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '"' + (off ? " disabled title=\"Not available in this browser\"" : "") + ">" + m[1] + "</button>"; }).join("");
+    var now = info.engine === "chrome" ? "Chrome’s built-in Gemini Nano" : info.engine === "hf" ? esc(info.model) + " · " + (info.device === "webgpu" ? "GPU" : "CPU") : "No model available";
+    var h = '<div class="g-sheet-h"><div><b>Models</b><small>' + (d.mobile ? "Phone" : "Computer") + (d.webgpu ? " · WebGPU" : " · CPU only") + (d.memoryGB ? " · ≥" + d.memoryGB + " GB" : "") + '</small></div><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div>' +
+      '<div class="g-sheet-body"><div class="g-now"><i class="bi bi-' + (info.engine === "chrome" ? "cpu" : "box") + '"></i><div><small>Running now</small><b>' + now + "</b></div></div>" +
+      (eng.crashNote ? '<p class="g-note warn"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
+      (sheet.dl && d.mobile ? '<p class="g-note"><i class="bi bi-phone"></i> Keep this screen on while it downloads. If you leave, it picks up where it stopped.</p>' : "") +
+      '<div class="g-seg" role="group" aria-label="Engine">' + seg + '</div><p class="g-set-d">' + (mode === "auto" ? "Auto uses Chrome’s own model when this browser has one, otherwise an open model that runs in this tab." : mode === "chrome" ? "Chrome manages and downloads this model itself." : "Open models from Hugging Face, saved in this browser and used offline. Nothing you type leaves your device.") + "</p>" +
+      '<div class="g-tg"><span>Chat models</span></div><div class="g-rows">' + HFM.ofKind("llm").filter(function (m) { return !m.custom; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div>" +
+      (HFM.ofKind("llm").some(function (m) { return m.custom; }) ? '<div class="g-tg"><span>Your models</span></div><div class="g-rows">' + HFM.ofKind("llm").filter(function (m) { return m.custom; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div>" : "") +
+      '<details data-k="media"' + (open.media ? " open" : "") + '><summary>Image &amp; voice models</summary><div class="g-rows">' + HFM.catalog.filter(function (m) { return m.kind === "vlm" || m.kind === "asr"; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div></details>" +
+      '<details data-k="adv"' + (open.adv ? " open" : "") + '><summary>Advanced &amp; storage</summary><div class="g-adv"><label for="s-hf-device">Run on</label><select id="s-hf-device"><option value="auto">Auto (GPU if available)</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU (WebAssembly)</option></select>' +
+      '<label for="s-hf-custom">Add a model by id</label><div class="g-addrow"><input type="text" id="s-hf-custom" placeholder="org/name-ONNX" spellcheck="false" autocapitalize="off" autocomplete="off"><button type="button" class="btn btn-sm" id="s-hf-add">Add</button></div><p class="g-set-d">A Transformers.js text-generation repo on Hugging Face. Larger models can run out of memory.</p>' +
+      '<p class="g-set-d">Storage: ' + HFM.fmtBytes(st.usage) + " used" + (st.quota ? " of " + HFM.fmtBytes(st.quota) : "") + (st.persisted ? " · kept" : ' · <button type="button" class="g-link" id="s-hf-persist">ask the browser to keep models</button>') + "</p></div></details></div>";
+    box.querySelector(".g-sheet-card").innerHTML = h; var nb = $(".g-sheet-body", box); nb.scrollTop = keep;
+    $("#s-hf-device").value = conf.device;
+    $("[data-close]", box).addEventListener("click", closeModelMenu);
+    $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { if (b.dataset.mode === mode) return; eng.setPref("engine", b.dataset.mode); S.autoDl = b.dataset.mode !== "chrome"; switchEngine().then(renderEngine); renderEngine(); }); });
+    $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine().then(renderEngine); });
     $("#s-hf-add").addEventListener("click", function () {
       var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; }
-      var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs, llm: v }); switchEngine().then(renderEngine);
+      var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs }); renderEngine();
     });
     var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
-    $$(".g-mrow", box).forEach(function (row) {
-      var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id);
-      $("[data-act=pick]", row).addEventListener("click", function () { var p = {}; p[kind] = id; eng.setHfConf(p); if (kind === "llm") { eng.setPref("engine", "hf"); S.autoDl = true; switchEngine().then(renderEngine); } else renderEngine(); });
-      var get = $("[data-act=get]", row); if (get) get.addEventListener("click", async function () {
-        var p = {}; p[kind] = id; eng.setHfConf(p); get.disabled = true; get.innerHTML = '<span class="g-mini-spin"></span> downloading';
-        try { await eng.ensure(kind, null); toast(m.name + " is ready."); } catch (e) { toast("Couldn’t download: " + ((e && e.message) || e)); }
-        if (kind === "llm") await switchEngine(); renderEngine();
-      });
-      var del = $("[data-act=del]", row); if (del) del.addEventListener("click", async function () { eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); if (kind === "llm" && conf.llm === id) await switchEngine(); renderEngine(); });
+    $$(".g-r", box).forEach(function (row) {
+      var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id), go = function (a) { var b = $("[data-act=" + a + "]", row); if (b) b.click(); };
+      var use = $("[data-act=use]", row), get = $("[data-act=get]", row), del = $("[data-act=del]", row), cancel = $("[data-act=cancel]", row);
+      if (use) use.addEventListener("click", function () { selectModel(id, kind); });
+      if (get) get.addEventListener("click", function () { selectModel(id, kind); });
+      if (cancel) cancel.addEventListener("click", function () { if (S.createCtl) S.createCtl.abort(); else eng.stopWorker(); sheet.dl = null; renderEngine(); });
+      if (del) del.addEventListener("click", async function () { eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); renderEngine(); });
     });
   }
-  if (eng) eng.on("progress", function (p) {
-    var row = document.querySelector('.g-mrow[data-id="' + p.model.id + '"]');
-    var tx = $("#g-dl-txt"); if (tx && p.total && p.kind === "llm") tx.textContent = Math.round(p.loaded * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total);
-    if (row) { var bar = $(".g-mprog", row); bar.hidden = false; $("i", bar).style.width = Math.round(p.loaded * 100) + "%"; }
-    if (p.kind !== "llm") { var step = Math.floor(p.loaded * 4); if (rowProg[p.model.id] !== step) { rowProg[p.model.id] = step; toast("Downloading " + p.model.name + "… " + Math.round(p.loaded * 100) + "%"); } }
-  });
+  /** One tap: choose the model, and fetch it first if it isn't on this device yet. */
+  async function selectModel(id, kind) {
+    var m = HFM.byId(id), p = {}; p[kind] = id; eng.setHfConf(p);
+    if (kind === "llm") { eng.setPref("engine", "hf"); S.autoDl = true; S.closeOnReady = true; await switchEngine(); renderEngine(); return; }
+    if (await HFM.isCached(id)) { renderEngine(); return; }
+    sheet.dl = { id: id, kind: kind, pct: 0 }; renderEngine();
+    try { await eng.ensure(kind, null); toast(m.name + " is ready."); } catch (e) { if (!(e && e.name === "AbortError")) toast("Couldn’t download: " + ((e && e.message) || e)); }
+    sheet.dl = null; renderEngine();
+  }
+  if (eng) {
+    eng.on("loading", function (p) { sheet.dl = { id: p.model.id, kind: p.kind, pct: 0 }; if (sheet.open) renderEngine(); });
+    eng.on("progress", function (p) {
+      sheet.dl = { id: p.model.id, kind: p.kind, pct: p.loaded || 0, bytes: p.bytes, total: p.total };
+      var tx = $("#g-dl-txt"); if (tx && p.total && p.kind === "llm") tx.textContent = dlText();
+      var row = document.querySelector('.g-r[data-id="' + p.model.id + '"]'); if (!row) return;   // updated in place: no re-render, so nothing flickers
+      var bar = $(".g-r-prog", row); bar.hidden = false; $("i", bar).style.width = Math.round((p.loaded || 0) * 100) + "%"; var pt = $(".g-r-pt", row); if (pt) pt.textContent = dlText();
+    });
+    eng.on("cached", function () { sheet.dl = null; if (sheet.open) renderEngine(); });
+  }
 
-
-  /* ---------- model picker in the composer: always shows what is running, Auto included ---------- */
   function modelName() { var i = S.engine; return !i || !i.engine ? "No model" : i.engine === "chrome" ? "Gemini Nano" : i.model; }
   function drawModelBtn() {
     var b = $("#g-model"); if (!b || !eng) return; b.hidden = !eng.supported();
     var auto = eng.mode() === "auto", hf = S.engine && S.engine.engine === "hf";
     b.innerHTML = '<i class="bi bi-' + (hf ? "box" : "cpu") + '"></i><span>' + (auto ? "<em>Auto</em> · " : "") + esc(modelName()) + (hf && S.engine.device === "webgpu" ? " · GPU" : hf ? " · CPU" : "") + '</span><i class="bi bi-chevron-up"></i>';
   }
-  function closeModelMenu() { document.body.classList.remove("g-sheet"); var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) b.setAttribute("aria-expanded", "false"); }
+  function closeModelMenu() { sheet.open = false; if (eng) eng.crashNote = ""; document.body.classList.remove("g-sheet-on"); var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) { b.setAttribute("aria-expanded", "false"); } }
   async function openModelMenu() {
-    var m = $("#g-modelmenu"), b = $("#g-model"); if (!m.hidden) return closeModelMenu();
-    m.hidden = false; b.setAttribute("aria-expanded", "true"); document.body.classList.add("g-sheet"); await renderEngine();
+    var m = $("#g-modelmenu"), b = $("#g-model"); if (sheet.open) return closeModelMenu();
+    sheet.open = true; m.hidden = false; b.setAttribute("aria-expanded", "true"); document.body.classList.add("g-sheet-on"); await renderEngine();
   }
-  document.addEventListener("click", function (e) { var p = e.composedPath ? e.composedPath() : []; if (!e.target.closest("#g-model") && !p.some(function (n) { return n.id === "g-modelmenu"; })) closeModelMenu(); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModelMenu(); });
-  (function () { var b = $("#g-model"); if (b) b.addEventListener("click", function () { openModelMenu(); }); })();
+  (function () {
+    var m = $("#g-modelmenu"); if (!m) return; document.body.appendChild(m);   // outside the composer, so nothing in the page can dim or clip it
+    $(".g-sheet-bg", m).addEventListener("click", closeModelMenu);
+    var b = $("#g-model"); if (b) b.addEventListener("click", function () { openModelMenu(); });
+  })();
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape" && sheet.open) closeModelMenu(); });
 
   /* ---------- Agent tab: tools, internet switch, network log ---------- */
   function renderNetLog() {
@@ -961,7 +983,7 @@
         if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
         if (ti && p >= 1) ti.textContent = "Starting the model…";   // after the download Chrome still loads it into memory
       });
-      clearTimeout(slow); S.ready = true; S.createCtl = null; banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
+      clearTimeout(slow); S.ready = true; S.createCtl = null; sheet.dl = null; if (S.closeOnReady) { S.closeOnReady = false; closeModelMenu(); toast(modelName() + " is ready."); } banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
     } catch (e) {
       clearTimeout(slow); S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
       banner("bad", '<i class="bi bi-exclamation-triangle"></i><div><b>Couldn’t start the model</b><br>' + esc((e && e.message) || String(e)) + '</div><button class="btn btn-sm" id="g-retry" type="button">try again</button>'); $("#g-retry").addEventListener("click", startModel);

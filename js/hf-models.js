@@ -44,9 +44,20 @@
     var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false;
     var cfg = gpu ? model.webgpu : model.wasm; return { device: gpu ? "webgpu" : "wasm", dtype: cfg.dtype, bytes: cfg.bytes };
   };
+  /** How much model a device can safely hold. Phones and low-memory machines get a small budget so a tab is never killed mid-load.
+      Returns { level: "ok" | "warn" | "block", why }. The budget counts the weights; the runtime needs roughly the same again. */
+  M.budget = function () { var d = M.device, g = d.memoryGB; return d.mobile ? (g && g <= 2 ? 150e6 : 450e6) : g && g <= 4 ? 600e6 : 1.2e9; };
+  M.fit = function (model, plan) {
+    var b = M.budget(), d = M.device, n = plan.bytes;
+    if (model.custom) return d.mobile ? { level: "block", why: "Custom models can’t be size-checked, so they’re off on phones." } : { level: "warn", why: "Size unknown — large models can run out of memory." };
+    if (n > b) return { level: "block", why: d.mobile ? "Too large for a phone — it could crash this tab." : "Needs more memory than this device is likely to have free." };
+    if (n > b * 0.75) return { level: "warn", why: "Heavy for this device. Close other tabs first." };
+    return { level: "ok", why: "" };
+  };
   M.recommend = function () {
-    var d = M.device, llms = M.ofKind("llm");
-    return (d.mobile ? llms.filter(function (m) { return m.recommendMobile; })[0] : llms.filter(function (m) { return m.recommendDesktop; })[0]) || llms[0];
+    var d = M.device, llms = M.ofKind("llm"), pick = (d.mobile ? llms.filter(function (m) { return m.recommendMobile; })[0] : llms.filter(function (m) { return m.recommendDesktop; })[0]) || llms[0];
+    if (M.fit(pick, M.plan(pick, "auto")).level === "block") pick = llms.filter(function (m) { return M.fit(m, M.plan(m, "auto")).level !== "block"; }).sort(function (a, b) { return M.plan(b, "auto").bytes - M.plan(a, "auto").bytes; })[0] || llms[0];
+    return pick;
   };
   M.fmtBytes = function (n) { return n >= 1e9 ? (n / 1e9).toFixed(2).replace(/0$/, "") + " GB" : Math.round(n / 1e6) + " MB"; };
 

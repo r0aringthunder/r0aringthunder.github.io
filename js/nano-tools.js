@@ -226,7 +226,7 @@
     Object.keys(tool.args).forEach(function (k) {
       var spec = tool.args[k], v = a[k];
       if (v === undefined || v === null || v === "") { if (spec.required) throw new Error("Missing “" + k + "”."); return; }
-      if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, 300);
+      if (tool.name === "calculator" && k === "expression" && !/^[\d\s+\-*/^%().,a-z]+$/i.test(String(v))) throw new Error("That isn’t a calculation."); if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, 300);
       out[k] = v;
     });
     return out;
@@ -256,6 +256,38 @@
   };
   T.tools.forEach(function (t) { t.hint = HINT[t.name] || ""; });
 
+
+  /** Picks tools and arguments straight from the message. Small open models can't write reliable JSON, so on those the page
+      decides what to call (and the model only writes the answer); Chrome's constrained model uses this first, then its own router. */
+  var TZ = { tokyo: "Asia/Tokyo", london: "Europe/London", "new york": "America/New_York", chicago: "America/Chicago", "los angeles": "America/Los_Angeles", paris: "Europe/Paris", sydney: "Australia/Sydney", berlin: "Europe/Berlin", dubai: "Asia/Dubai", delhi: "Asia/Kolkata" };
+  T.heuristic = function (text, names) {
+    var t = String(text || "").trim(), l = t.toLowerCase(), out = [], has = function (n) { return names.indexOf(n) > -1; }, m;
+    if (!t || t.length > 400) return out;
+    function add(tool, args) { if (has(tool) && !out.some(function (o) { return o.tool === tool; })) out.push({ tool: tool, args: args }); }
+    if (/\b(weather|temperature|forecast|how (hot|cold|warm)|is it (raining|snowing|sunny))\b/.test(l)) {
+      m = t.match(/\b(?:in|for|at|near)\s+([A-Z][\w .'-]*(?:,\s*[A-Z][\w .'-]*)?)/);
+      var loc = m ? m[1].replace(/\s+(today|tomorrow|tonight|right now|now|please)\b.*$/i, "").replace(/[?.!\s]+$/, "") : "";
+      add("weather", { location: loc && !/^(my|the)\b/i.test(loc) ? loc : "here" });
+    }
+    if ((m = l.match(/(\d+(?:\.\d+)?)\s*%\s*of\s*(\d[\d,.]*)/))) add("calculator", { expression: m[1] + "/100*" + m[2].replace(/,/g, "") });
+    else if ((m = l.match(/square root of\s*(\d+(?:\.\d+)?)/))) add("calculator", { expression: "sqrt(" + m[1] + ")" });
+    else {
+      var e = l.replace(/\bplus\b/g, "+").replace(/\bminus\b/g, "-").replace(/\b(times|multiplied by)\b/g, "*").replace(/\bdivided by\b/g, "/").replace(/\bx\b(?=\s*\d)/g, "*").replace(/(\d),(?=\d{3})/g, "$1");
+      m = e.match(/\(?-?\d[\d\s.]*(?:[+\-*/^%]\s*\(?-?\d[\d\s.()]*)+/);
+      if (m && /[+\-*/^%]/.test(m[0].replace(/^-/, ""))) add("calculator", { expression: m[0].trim() });
+    }
+    if (/\b(what('s| is)? (the )?(current |today'?s? )?(time|date|day)|what time is it|current (time|date))\b/.test(l)) {
+      var tz; Object.keys(TZ).forEach(function (k) { if (l.indexOf(k) > -1) tz = TZ[k]; }); add("datetime", tz ? { timezone: tz } : {});
+    }
+    if ((m = l.match(/(-?\d+(?:\.\d+)?)\s*°?\s*([a-z°]{1,12})\s+(?:to|in|into)\s+([a-z°]{1,12})\b/))) { try { convert(+m[1], m[2], m[3]); add("convert_units", { value: +m[1], from: m[2], to: m[3] }); } catch (x) {} }
+    if (/\b(photos?|pictures?|portfolio|photography|shots?)\b/.test(l) && /\b(show|latest|recent|see|your|his|will'?s?|some|any)\b/.test(l)) add("portfolio_photos", {});
+    if (/\b(will|mercer)\b/.test(l) && /\b(who|about|work|projects?|skills?|resume|experience|background|contact|education|awards?|qualgent)\b/.test(l)) add("about_will", { topic: t.slice(0, 120) });
+    if (/\b(how many times|my visits?|have i (been|visited)|my favou?rite page)\b/.test(l)) add("visitor_info", {});
+    if (/\b(context (window|usage|left)|how (full|many tokens)|tokens? (used|left))\b/.test(l)) add("chat_stats", {});
+    if (!out.length && (m = t.match(/^(?:who|what)\s+(?:is|was|are|were)\s+(?:an?\s+|the\s+)?(.{2,80}?)\??$/i)) && !/\b(you|your|i|my|me|will|mercer)\b/i.test(m[1])) add("wikipedia", { query: m[1] });
+    return out;
+  };
+
   /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
   T.route = async function (o) {
     var tools = T.available(o.enabled).slice(), calls = [], steps = Math.max(1, Math.min(4, o.steps || 3));
@@ -266,13 +298,16 @@
       "If the message can be answered from general knowledge or the conversation, choose \"done\". Never call the same tool twice with the same arguments.\n\nTools:\n" +
       tools.map(function (t) { return "- " + sig(t) + " — " + t.description + (t.hint ? " " + t.hint : ""); }).join("\n") +
       "\n\nReply ONLY with JSON. For action \"call\", set \"tool\" and put the arguments as a JSON object written as a string in \"args\", for example {\"action\":\"call\",\"tool\":\"calculator\",\"args\":\"{\\\"expression\\\":\\\"2+2\\\"}\"}. Use {\"action\":\"done\"} when no (more) tools are needed.";
-    var session = null;
+    var session = null, queue = T.heuristic(o.text, tools.map(function (t) { return t.name; }));
     try {
-      session = await o.create(system);
-      for (var step = 0; step < steps; step++) {
+      if (!(queue.length || o.noLLM)) session = await o.create(system);
+      for (var step = 0; step < Math.max(steps, queue.length); step++) {
+        if (!queue.length && !session) break;
+        var d, q = queue.shift();
+        if (q) d = { action: "call", tool: q.tool, args: q.args }; else {
         var prompt = (o.recent ? "Recent conversation:\n" + o.recent + "\n\n" : "") + "Latest user message: " + o.text + "\n\nTool results so far:\n" + (calls.filter(function (c) { return c.st !== "run"; }).map(function (c) { return c.name + " " + JSON.stringify(c.args) + " → " + (c.st === "err" ? "error: " + c.error : c.text); }).join("\n") || "(none)") + "\n\nWhat next?";
-        var raw = await session.prompt(prompt, { signal: o.signal, responseConstraint: schema }), d;
-        try { d = JSON.parse(raw); } catch (e) { break; }
+        var raw = await session.prompt(prompt, { signal: o.signal, responseConstraint: schema });
+        try { d = JSON.parse(raw); } catch (e) { break; } }
         if (d.action !== "call") break;
         var tool = tools.filter(function (t) { return t.name === d.tool; })[0]; if (!tool) break;
         var call = { id: calls.length + 1, name: tool.name, group: tool.group, icon: tool.icon, host: tool.net || null, args: {}, st: "run" };

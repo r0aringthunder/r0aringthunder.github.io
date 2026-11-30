@@ -59,7 +59,10 @@
   function call(msg, on, transfer, signal) {
     return new Promise(function (res, rej) {
       var id = ++W.seq; msg.id = id;
-      function onAbort() { if (msg.type === "generate" || msg.type === "vlm") { try { W.w && W.w.postMessage({ type: "interrupt" }); } catch (e) {} } }
+      function onAbort() {
+        if (msg.type === "generate" || msg.type === "vlm") { try { W.w && W.w.postMessage({ type: "interrupt" }); } catch (e) {} }
+        else if (msg.type === "load") { E.stopWorker(); rej(dom("AbortError", "Download cancelled")); }   // the only way to stop a download is to end the worker; finished files stay cached
+      }
       if (signal) { if (signal.aborted) return rej(dom("AbortError", "Aborted")); signal.addEventListener("abort", onAbort); }
       W.pending[id] = function (m) {
         if (m.type === "error") { delete W.pending[id]; var e = new Error(m.message); e.name = m.name || "Error"; rej(e); }
@@ -75,7 +78,8 @@
   /* ---------- which model is selected, and loading it ---------- */
   E.hfConf = function () {
     var c = pref("hf", {}) || {}; HF.addCustom(c.custom);
-    var llm = c.llm && HF.byId(c.llm) ? c.llm : HF.recommend().id;
+    var llm = c.llm && HF.byId(c.llm) ? c.llm : HF.recommend().id, lm = HF.byId(llm);
+    if (HF.device.checked && lm && HF.fit(lm, HF.plan(lm, c.device || "auto")).level === "block") llm = HF.recommend().id;   // never start a model this device can't hold
     return { llm: llm, vlm: c.vlm === undefined ? "HuggingFaceTB/SmolVLM-256M-Instruct" : c.vlm, asr: c.asr === undefined ? "onnx-community/whisper-tiny.en" : c.asr, device: c.device || "auto", custom: c.custom || [] };
   };
   E.setHfConf = function (patch) { setPref("hf", Object.assign({}, pref("hf", {}), patch)); E.refresh(); };
@@ -88,6 +92,9 @@
     if (W.loaded[kind] === key) return { model: model, plan: plan };
     var cached = await HF.isCached(id);
     if (!cached) log("huggingface.co", "downloading " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") — saved in your browser");
+    if (HF.device.mobile || (HF.device.memoryGB && HF.device.memoryGB <= 4)) {   // one model in memory at a time on small devices
+      Object.keys(W.loaded).forEach(function (k) { if (k !== kind && W.loaded[k]) { try { call({ type: "unload", kind: k }); } catch (e) {} delete W.loaded[k]; } });
+    }
     var got = 0, wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {} W.loading++; emit("loading", { kind: kind, model: model, cached: cached });
     try { localStorage.setItem(GUARD, JSON.stringify({ kind: kind, id: id, device: plan.device })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
