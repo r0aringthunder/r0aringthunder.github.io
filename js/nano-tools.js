@@ -427,7 +427,7 @@
       "If the message can be answered from general knowledge or the conversation, choose \"done\". Never call the same tool twice with the same arguments.\n\nTools:\n" +
       tools.map(function (t) { return "- " + sig(t) + " — " + t.description + (t.hint ? " " + t.hint : ""); }).join("\n") +
       "\n\nReply ONLY with JSON. For action \"call\", set \"tool\" and put the arguments as a JSON object written as a string in \"args\", for example {\"action\":\"call\",\"tool\":\"calculator\",\"args\":\"{\\\"expression\\\":\\\"2+2\\\"}\"}. Use {\"action\":\"done\"} when no (more) tools are needed.";
-    var session = null, queue = T.heuristic(o.text, tools.map(function (t) { return t.name; }), { images: (o.images || []).length, files: (o.files || []).length });
+    var session = null, queue = T.heuristic(o.text, tools.map(function (t) { return t.name; }), { images: (o.images || []).length, files: (o.files || []).length, chat: o.chat });
     try {
       if (!(queue.length || o.noLLM)) session = await o.create(system);
       for (var step = 0; step < Math.max(steps, queue.length); step++) {

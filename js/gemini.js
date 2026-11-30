@@ -965,6 +965,13 @@
       try { await NanoTools.locate(); var q2 = askQ(f); answerAsk(f); send(q2 && q2.here ? q2.here : "What’s the weather at my current location?"); }
       catch (err) { b.disabled = false; note.textContent = err.message + (err.reason === "denied" ? " Allow location for this site in the address bar, or type a place instead." : " Type a place instead."); }
     });
+    // A game card (js/nano-dungeon.js) hands us the choice or the typed line; it goes into the chat as the visitor's next message.
+    window.addEventListener("nano:say", function (e) {
+      var d = e.detail; if (!d || !d.text) return; if (S.busy) { toast("Wait for the current reply to finish."); return; }
+      var card = d.card && d.card.closest(".g-call"), msg = d.card && d.card.closest(".g-msg"), m = msg && S.chat.messages[+msg.dataset.i], j = msg ? $$(".g-call", msg).indexOf(card) : -1;
+      if (m && m.tools && m.tools[j]) { m.tools[j].answered = true; save(); }
+      d.ok = true; send(d.text);
+    });
     // A thumbnail link from the portfolio feed expires after a few hours: fall back to the photo's permanent address.
     ui.log.addEventListener("error", function (e) { var i = e.target; if (i && i.tagName === "IMG" && i.dataset.fb && i.src !== i.dataset.fb) i.src = i.dataset.fb; }, true);
     ui.log.addEventListener("click", function (e) {
