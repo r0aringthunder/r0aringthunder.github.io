@@ -41,7 +41,7 @@
   };
   /** Which runtime a model should use here: WebGPU when the browser has it (and fp16 for the q4f16 weights), else WASM on the CPU. */
   M.plan = function (model, prefDevice) {
-    var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false && !d.mobile;   // phones: WebGPU drivers run out of memory and kill the tab, so the CPU is the default there (pick WebGPU yourself to override)
+    var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false;
     var cfg = gpu ? model.webgpu : model.wasm; return { device: gpu ? "webgpu" : "wasm", dtype: cfg.dtype, bytes: cfg.bytes };
   };
   M.recommend = function () {
@@ -50,24 +50,28 @@
   };
   M.fmtBytes = function (n) { return n >= 1e9 ? (n / 1e9).toFixed(2).replace(/0$/, "") + " GB" : Math.round(n / 1e6) + " MB"; };
 
-  /* ---------- cache: what is downloaded, how big, delete ---------- */
+  /* ---------- cache: what is downloaded, how big, delete ----------
+     Never read the cached files themselves to measure them: they are hundreds of MB and doing so can crash a phone's tab.
+     "Downloaded" is a small record written when a load finishes, checked against the cache's key list (cheap). */
+  var REC = "gnano:hf-saved";
+  function recs() { try { return JSON.parse(localStorage.getItem(REC) || "{}") || {}; } catch (e) { return {}; } }
+  function setRecs(r) { try { localStorage.setItem(REC, JSON.stringify(r)); } catch (e) {} }
   function modelOf(url) { var m = /huggingface\.co\/([^/]+\/[^/]+)\/resolve\//.exec(url); return m ? m[1] : null; }
-  /** { "<model id>": bytes } for everything in the cache. */
-  M.cached = async function () {
-    var out = {}; if (!window.caches) return out;
-    try {
-      var c = await caches.open(M.CACHE), keys = await c.keys();
-      await Promise.all(keys.map(async function (rq) {
-        var id = modelOf(rq.url); if (!id) return; var r = await c.match(rq), n = +(r && r.headers.get("content-length")) || 0;
-        if (!n && r) { try { n = (await r.clone().blob()).size; } catch (e) {} }
-        out[id] = (out[id] || 0) + n;
-      }));
-    } catch (e) {}
-    return out;
+  async function present() {
+    var ids = {}; if (!window.caches) return ids;
+    try { var c = await caches.open(M.CACHE), keys = await c.keys(); keys.forEach(function (rq) { var id = modelOf(rq.url); if (id) ids[id] = (ids[id] || 0) + 1; }); } catch (e) {}
+    return ids;
   };
-  M.isCached = async function (id) { var c = await M.cached(); return (c[id] || 0) > 1e6; };
+  M.markCached = function (id, bytes) { var r = recs(); r[id] = bytes || r[id] || 1; setRecs(r); };
+  /** { "<model id>": bytes } for fully downloaded models. */
+  M.cached = async function () {
+    var r = recs(), have = await present(), out = {}, dirty = false;
+    Object.keys(r).forEach(function (id) { if (have[id]) out[id] = r[id]; else { delete r[id]; dirty = true; } });
+    if (dirty) setRecs(r); return out;
+  };
+  M.isCached = async function (id) { var c = await M.cached(); return !!c[id]; };
   M.remove = async function (id) {
-    if (!window.caches) return 0; var n = 0;
+    var n = 0, r = recs(); delete r[id]; setRecs(r); if (!window.caches) return 0;
     try { var c = await caches.open(M.CACHE), keys = await c.keys(); await Promise.all(keys.map(function (rq) { if (modelOf(rq.url) === id) { n++; return c.delete(rq); } })); } catch (e) {}
     return n;
   };

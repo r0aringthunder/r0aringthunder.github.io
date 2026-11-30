@@ -31,7 +31,7 @@
     name: "chrome", label: "Chrome’s built-in Gemini Nano",
     present: function () { return "LanguageModel" in self; },
     availability: function (o) { return LanguageModel.availability(o); },
-    create: function (o) { return LanguageModel.create(o); },
+    create: function (o) { o = Object.assign({}, o); delete o.lazyLLM; return LanguageModel.create(o); },
     params: function () { return typeof LanguageModel.params === "function" ? LanguageModel.params() : Promise.resolve(null); }
   };
 
@@ -87,24 +87,27 @@
     if (W.loaded[kind] === key) return { model: model, plan: plan };
     var cached = await HF.isCached(id);
     if (!cached) log("huggingface.co", "downloading " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") — saved in your browser");
-    W.loading++; emit("loading", { kind: kind, model: model, cached: cached });
+    var got = 0, wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {} W.loading++; emit("loading", { kind: kind, model: model, cached: cached });
     try { localStorage.setItem(GUARD, JSON.stringify({ kind: kind, id: id, device: plan.device })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
-      await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); } }, null, signal);
-      W.loaded[kind] = key; if (!cached) { HF.persist(); emit("cached", { model: model }); }
-    } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} }
+      await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); } }, null, signal);
+      W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); if (!cached) { HF.persist(); emit("cached", { model: model }); }
+    } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: model, plan: plan };
   };
-  /* Crash guard: if the last model load killed the tab (out of memory), step down automatically — CPU first, then the smallest model. */
+  /* Crash guard: a marker is set while a model loads. If it is still there on the next visit, the tab died mid-load (out of memory,
+     or iOS closed the page because it went to the background). Memory failures step down; a backgrounded page only gets a hint. */
   var GUARD = "gnano:hf-loading";
   E.crashNote = "";
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") return; try { var g = JSON.parse(localStorage.getItem(GUARD) || "null"); if (g) { g.bg = 1; localStorage.setItem(GUARD, JSON.stringify(g)); } } catch (e) {} });
   (function () {
     var g; try { g = JSON.parse(localStorage.getItem(GUARD) || "null"); localStorage.removeItem(GUARD); } catch (e) { g = null; }
     if (!g) return;
-    var c = pref("hf", {}) || {}, m = HF.byId(g.id);
-    if (g.device === "webgpu") { c.device = "wasm"; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " crashed this browser, so it now runs on the CPU instead."; }
-    else if (g.kind === "llm" && g.id !== "onnx-community/SmolLM2-135M-Instruct-ONNX") { c.llm = "onnx-community/SmolLM2-135M-Instruct-ONNX"; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " ran out of memory, so the smallest model is selected."; }
-    else { c[g.kind] = null; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " ran out of memory, so it is turned off."; }
+    var c = pref("hf", {}) || {}, m = HF.byId(g.id), nm = m ? m.name : "a model";
+    if (g.bg) { E.crashNote = "The download of " + nm + " was interrupted when the page left the screen. Keep this page open (and the phone awake) while it downloads — it picks up where it stopped."; return; }
+    if (g.device === "webgpu") { c.device = "wasm"; E.crashNote = "Loading " + nm + " on the GPU crashed this browser, so it now runs on the CPU instead. You can switch back under Model → Engine."; }
+    else if (g.kind === "llm" && g.id !== "onnx-community/SmolLM2-135M-Instruct-ONNX") { c.llm = "onnx-community/SmolLM2-135M-Instruct-ONNX"; E.crashNote = "Loading " + nm + " ran out of memory, so the smallest model is selected."; }
+    else E.crashNote = "Loading " + nm + " ran out of memory on this device. Try a different browser, or close other tabs and apps first.";
     setPref("hf", c);
   })();
   /** Asks before fetching a model mid-chat (voice or vision). The page may replace E.consent with something nicer. */
@@ -231,7 +234,7 @@
       o = o || {}; var monitor = null; if (o.monitor) { var fs = []; monitor = { addEventListener: function (t, f) { if (t === "downloadprogress") fs.push(f); } }; o.monitor(monitor); monitor.fire = function (p) { fs.forEach(function (f) { f({ loaded: p }); }); }; }
       await HF.detect(); var c = E.hfConf(), types = ((o.expectedInputs) || []).map(function (x) { return x.type; }), model = HF.byId(c.llm);
       // A session that is only for looking at pictures shouldn't drag in the chat model too: it loads the first time text is needed.
-      var lazy = types.indexOf("image") > -1 && !(await HF.isCached(c.llm));
+      var lazy = o.lazyLLM && types.indexOf("image") > -1 && !(await HF.isCached(c.llm));
       if (!lazy) await E.ensure("llm", function (p) { monitor && monitor.fire(p); }, o.signal);
       return new HFSession(o, model);
     },

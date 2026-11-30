@@ -103,6 +103,7 @@
     o = o || {}; var opts = Object.assign({}, o.image ? IMG : TXT);
     if (o.system) opts.initialPrompts = [{ role: "system", content: o.system }];
     if (o.signal) opts.signal = o.signal;
+    if (o.image) opts.lazyLLM = true;   // describing a picture needs only the vision model on the in-browser engine
     if (o.onProgress) opts.monitor = function (m) { m.addEventListener("downloadprogress", function (e) { o.onProgress(e.loaded > 1 ? e.loaded / 100 : e.loaded); }); };
     statusCache = {};
     return Nano.createRaw(opts).then(function (s) { live.push(s); return s; });
@@ -111,15 +112,21 @@
   var live = [];
   addEventListener("pagehide", function () { live.forEach(function (s) { try { s.destroy(); } catch (e) {} }); live = []; });
   /** Streams a reply, working whether the browser sends deltas or the full text so far. Resolves with the final text. */
+  /** Reads a ReadableStream chunk by chunk. Safari has no async iterator on streams, so `for await` throws there. */
+  async function eachChunk(stream, fn) {
+    if (stream && stream[Symbol.asyncIterator]) { for await (var c of stream) fn(c); return; }
+    var r = stream.getReader();
+    try { for (;;) { var x = await r.read(); if (x.done) break; fn(x.value); } } finally { try { r.releaseLock(); } catch (e) {} }
+  }
   Nano.stream = async function (session, input, o) {
     o = o || {}; var acc = "", mode = null, prev = null, po = { signal: o.signal };
     if (o.constraint) po.responseConstraint = o.constraint;
     var stream = session.promptStreaming(input, po);
-    for await (var chunk of stream) {
+    await eachChunk(stream, function (chunk) {
       if (mode === null && prev !== null) mode = chunk.length > prev.length && chunk.indexOf(prev) === 0 ? "full" : "delta";
       acc = mode === "delta" ? acc + chunk : chunk; if (prev === null || mode === "full") prev = chunk;
       if (o.onText) o.onText(acc);
-    }
+    });
     return acc;
   };
   Nano.render = function (text) { return window.GMd ? window.GMd.render(text) : "<p>" + esc(text).replace(/\n\n+/g, "</p><p>").replace(/\n/g, "<br>") + "</p>"; };

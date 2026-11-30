@@ -241,3 +241,13 @@ html.embed .g-mobile-only, html.embed .g-ph { display: grid; }
 .g-mact { display: grid; justify-items: end; gap: 6px; font: 11.5px var(--mono); } .g-mact .ok { color: var(--ok); display: inline-flex; gap: 5px; align-items: center; }
 .g-addrow { display: flex; gap: 6px; } .g-addrow input { flex: 1; min-width: 0; }
 .g-warnnote{color:#e0a020}
+
+/* ---- composer model picker ---- */
+.g-box { position: relative; }
+.g-modelbtn { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 58%; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 9px; background: transparent; color: var(--muted); font: 12px var(--mono); cursor: pointer; } .g-modelbtn:hover, .g-modelbtn[aria-expanded="true"] { color: var(--fg); background: var(--bg); } .g-modelbtn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; } .g-modelbtn em { font-style: normal; color: var(--accent); } .g-modelbtn .bi-chevron-up { font-size: 10px; flex: none; }
+.g-menu { position: absolute; z-index: 30; left: 0; bottom: calc(100% + 8px); width: min(380px, 100%); max-height: min(70vh, 520px); overflow: auto; padding: 6px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--panel); box-shadow: 0 18px 50px -12px rgba(0,0,0,.6); }
+.g-mi { display: grid; grid-template-columns: 20px 1fr; gap: 8px; width: 100%; align-items: start; padding: 10px; border: 0; border-radius: 10px; background: transparent; color: var(--fg); text-align: left; cursor: pointer; } .g-mi:hover:not(:disabled) { background: var(--bg); } .g-mi:disabled { opacity: .45; cursor: default; } .g-mi.on { background: var(--accent-soft); } .g-mi.on > i { color: var(--accent); }
+.g-mi b { display: block; font: 600 13.5px var(--sans); } .g-mi b u { text-decoration: none; font: 10.5px var(--mono); color: var(--ok); margin-left: 4px; } .g-mi small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; margin-top: 1px; }
+.g-mi-h { padding: 10px 10px 4px; font: 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--dim); }
+.g-mi-more { display: flex; gap: 8px; align-items: center; width: 100%; margin-top: 4px; padding: 11px 10px; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--muted); font: 12.5px var(--mono); cursor: pointer; } .g-mi-more:hover { color: var(--fg); }
+@media (max-width: 760px) { .g-box-bar { flex-wrap: nowrap; } .g-modelbtn { max-width: none; flex: 1 1 auto; } .g-menu { position: fixed; left: 10px; right: 10px; bottom: 86px; width: auto; max-height: 62vh; } .g-box-bar .btn { margin-left: 0; } }

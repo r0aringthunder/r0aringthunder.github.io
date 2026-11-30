@@ -349,7 +349,7 @@
     if (chat.compactions) chips.push('<span class="tag"><i class="bi bi-archive"></i> ' + chat.compactions + "×</span>");
     if (toolsOn(chat)) { var av = NanoTools.available(chat.settings.tools.enabled); chips.push('<span class="tag"><i class="bi bi-tools"></i> ' + av.length + " tool" + (av.length === 1 ? "" : "s") + "</span>"); if (av.some(function (t) { return t.group === "web"; })) chips.push('<span class="tag hot" title="Internet tools are on: only a tool\'s own query leaves this device"><i class="bi bi-globe2"></i> internet</span>'); }
     if (chat.settings.constraint.mode !== "none") chips.push('<span class="tag"><i class="bi bi-braces"></i> ' + chat.settings.constraint.mode + "</span>");
-    ui.chips.innerHTML = chips.join("");
+    ui.chips.innerHTML = chips.join(""); drawModelBtn();
   }
   var hintT;
   function drawHint() {
@@ -447,12 +447,12 @@
         if (skipModel) stopped = true;
         else if (st.stream) {
           var stream = session.promptStreaming(payload, po);
-          for await (var chunk of stream) {
+          await eachChunk(stream, function (chunk) {
             if (mode === null && prev !== null) mode = chunk.length > prev.length && chunk.indexOf(prev) === 0 ? "full" : "delta";
             if (mode === "full") acc = chunk; else if (mode === "delta") acc += chunk; else acc = chunk;
             if (prev === null) prev = chunk; else if (mode === "full") prev = chunk;
             if (!raf) raf = requestAnimationFrame(paint);
-          }
+          });
         } else acc = await session.prompt(payload, po);
       } catch (e) {
         if (e && e.name === "AbortError") stopped = true;
@@ -682,6 +682,12 @@
     var mode = S.chat.settings.constraint.mode, sel = $("#s-c-preset"); sel.innerHTML = '<option value="">presets…</option>';
     (PRESETS[mode] || []).forEach(function (p, i) { sel.appendChild(new Option(p[0], i)); });
   }
+  /** Reads a ReadableStream chunk by chunk. Safari has no async iterator on streams, so `for await` throws there. */
+  async function eachChunk(stream, fn) {
+    if (stream && stream[Symbol.asyncIterator]) { for await (var c of stream) fn(c); return; }
+    var r = stream.getReader();
+    try { for (;;) { var x = await r.read(); if (x.done) break; fn(x.value); } } finally { try { r.releaseLock(); } catch (e) {} }
+  }
   function setTab(t) {
     var tabs = $$(".g-tabs button"); if (!tabs.some(function (b) { return b.dataset.tab === t; })) t = "context";
     tabs.forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
@@ -736,9 +742,44 @@
   }
   if (eng) eng.on("progress", function (p) {
     var row = document.querySelector('.g-mrow[data-id="' + p.model.id + '"]');
+    var tx = $("#g-dl-txt"); if (tx && p.total && p.kind === "llm") tx.textContent = Math.round(p.loaded * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total);
     if (row) { var bar = $(".g-mprog", row); bar.hidden = false; $("i", bar).style.width = Math.round(p.loaded * 100) + "%"; }
     if (p.kind !== "llm") { var step = Math.floor(p.loaded * 4); if (rowProg[p.model.id] !== step) { rowProg[p.model.id] = step; toast("Downloading " + p.model.name + "… " + Math.round(p.loaded * 100) + "%"); } }
   });
+
+
+  /* ---------- model picker in the composer: always shows what is running, Auto included ---------- */
+  function modelName() { var i = S.engine; return !i || !i.engine ? "No model" : i.engine === "chrome" ? "Gemini Nano" : i.model; }
+  function drawModelBtn() {
+    var b = $("#g-model"); if (!b || !eng) return; b.hidden = !eng.supported();
+    var auto = eng.mode() === "auto", hf = S.engine && S.engine.engine === "hf";
+    b.innerHTML = '<i class="bi bi-' + (hf ? "box" : "cpu") + '"></i><span>' + (auto ? "<em>Auto</em> · " : "") + esc(modelName()) + (hf && S.engine.device === "webgpu" ? " · GPU" : hf ? " · CPU" : "") + '</span><i class="bi bi-chevron-up"></i>';
+  }
+  function closeModelMenu() { var m = $("#g-modelmenu"); if (m) m.hidden = true; var b = $("#g-model"); if (b) b.setAttribute("aria-expanded", "false"); }
+  async function openModelMenu() {
+    var m = $("#g-modelmenu"), b = $("#g-model"); if (!m.hidden) return closeModelMenu();
+    await HFM.detect(); var mode = eng.mode(), conf = eng.hfConf(), have = await HFM.cached(), chromeOK = typeof window.LanguageModel !== "undefined";
+    function row(kind, id, title, sub, on, dis, tag) { return '<button type="button" role="menuitemradio" aria-checked="' + on + '" class="g-mi' + (on ? " on" : "") + '" data-k="' + kind + '" data-id="' + esc(id || "") + '"' + (dis ? " disabled" : "") + '><i class="bi bi-' + (on ? "record-circle-fill" : "circle") + '"></i><span><b>' + esc(title) + (tag ? " <u>" + esc(tag) + "</u>" : "") + "</b><small>" + esc(sub) + "</small></span></button>"; }
+    var h = row("auto", "", "Automatic", "Chrome’s model if this browser has one, otherwise an in-browser model" + (S.engine && S.engine.engine ? " (now: " + modelName() + ")" : ""), mode === "auto") +
+      row("chrome", "", "Gemini Nano", chromeOK ? "Built into Chrome · nothing to download here" : "Not available in this browser", mode === "chrome", !chromeOK) + '<div class="g-mi-h">In-browser · Hugging Face</div>';
+    HFM.ofKind("llm").forEach(function (x) {
+      var plan = HFM.plan(x, conf.device);
+      h += row("hf", x.id, x.name, (have[x.id] ? "saved · " : "download ") + HFM.fmtBytes(plan.bytes || 0) + " · " + (plan.device === "webgpu" ? "GPU" : "CPU"), mode === "hf" && conf.llm === x.id, false, x.recommendMobile && HFM.device.mobile || x.recommendDesktop && !HFM.device.mobile ? "recommended" : "");
+    });
+    h += '<button type="button" class="g-mi-more" data-k="manage"><i class="bi bi-sliders"></i> Manage models &amp; storage</button>';
+    m.innerHTML = h; m.hidden = false; b.setAttribute("aria-expanded", "true");
+    $$("[data-k]", m).forEach(function (x) {
+      x.addEventListener("click", function () {
+        var k = x.dataset.k, id = x.dataset.id; closeModelMenu();
+        if (k === "manage") { setTab("model"); document.body.classList.add("g-set-open"); return; }
+        if (k === "hf") eng.setHfConf({ llm: id });
+        eng.setPref("engine", k); switchEngine().then(renderEngine);
+      });
+    });
+  }
+  document.addEventListener("click", function (e) { if (!e.target.closest("#g-model") && !e.target.closest("#g-modelmenu")) closeModelMenu(); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeModelMenu(); });
+  (function () { var b = $("#g-model"); if (b) b.addEventListener("click", function () { openModelMenu(); }); })();
 
   /* ---------- Agent tab: tools, internet switch, network log ---------- */
   function renderNetLog() {
@@ -953,7 +994,7 @@
       caps.api = false; diag("api", "Prompt API", "missing", "bad"); setBadge("not supported in this browser", "bad"); lock(true);
       banner("bad", '<i class="bi bi-cpu"></i><div><b>This browser can’t run Gemini Nano yet.</b> You can still read and export saved chats. The page uses Chrome’s built-in <code>LanguageModel</code> API. What it needs:' + reqList() + helpBlock() + "</div>"); bannerWire(); return;
     }
-    S.engine = await NanoEngine.info(); caps.api = true;
+    S.engine = await NanoEngine.info(); caps.api = true; drawModelBtn();
     diag("api", "Engine", S.engine.engine === "chrome" ? "Chrome Gemini Nano" : S.engine.engine === "hf" ? S.engine.model + " · " + S.engine.device : "none", S.engine.engine ? "ok" : "bad");
     if (S.engine.engine === "hf") diag("gpu", "WebGPU", HFModels.device.webgpu ? "yes" : "no — CPU", HFModels.device.webgpu ? "ok" : "warn");
     var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
