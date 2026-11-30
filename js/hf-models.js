@@ -68,16 +68,29 @@
   function recs() { try { return JSON.parse(localStorage.getItem(REC) || "{}") || {}; } catch (e) { return {}; } }
   function setRecs(r) { try { localStorage.setItem(REC, JSON.stringify(r)); } catch (e) {} }
   function modelOf(url) { var m = /huggingface\.co\/([^/]+\/[^/]+)\/resolve\//.exec(url); return m ? m[1] : null; }
+  /** What the cache holds per model: how many files, and whether the weights, config and tokenizer are among them. */
   async function present() {
     var ids = {}; if (!window.caches) return ids;
-    try { var c = await caches.open(M.CACHE), keys = await c.keys(); keys.forEach(function (rq) { var id = modelOf(rq.url); if (id) ids[id] = (ids[id] || 0) + 1; }); } catch (e) {}
+    try {
+      var c = await caches.open(M.CACHE), keys = await c.keys();
+      keys.forEach(function (rq) {
+        var id = modelOf(rq.url); if (!id) return; var h = ids[id] || (ids[id] = { n: 0, onnx: false, cfg: false, tok: false }), p = rq.url.split("?")[0];
+        h.n++; if (/\.onnx(_data)?$/.test(p)) h.onnx = true; else if (/\/config\.json$/.test(p)) h.cfg = true; else if (/\/tokenizer(_config)?\.json$/.test(p)) h.tok = true;
+      });
+    } catch (e) {}
     return ids;
   };
   M.markCached = function (id, bytes) { var r = recs(); r[id] = bytes || r[id] || 1; setRecs(r); };
-  /** { "<model id>": bytes } for fully downloaded models. */
+  /** { "<model id>": bytes } for fully downloaded models. The small record written when a load finishes is the proof of a complete download;
+      but if the record is gone (site data partly cleared, a private window, another origin's copy of the page) a chat model whose weights, config and
+      tokenizer are all in the cache still counts, so the files are never downloaded a second time just because a note was lost. */
   M.cached = async function () {
     var r = recs(), have = await present(), out = {}, dirty = false;
     Object.keys(r).forEach(function (id) { if (have[id]) out[id] = r[id]; else { delete r[id]; dirty = true; } });
+    Object.keys(have).forEach(function (id) {
+      var m = M.byId(id), h = have[id]; if (out[id] || !m || m.kind !== "llm" || !(h.onnx && h.cfg && h.tok)) return;
+      var b = (m.webgpu && m.webgpu.bytes) || (m.wasm && m.wasm.bytes) || 1; out[id] = b; r[id] = b; dirty = true;
+    });
     if (dirty) setRecs(r); return out;
   };
   M.isCached = async function (id) { var c = await M.cached(); return !!c[id]; };
@@ -90,5 +103,40 @@
     try { var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null, p = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; return { usage: e && e.usage || 0, quota: e && e.quota || 0, persisted: p }; }
     catch (x) { return { usage: 0, quota: 0, persisted: false }; }
   };
-  M.persist = function () { return navigator.storage && navigator.storage.persist ? navigator.storage.persist() : Promise.resolve(false); };
+  /** Asks the browser to keep this site's data (models, chats) instead of clearing it when space runs low. Safe to call any time, as often as you like.
+      Chrome grants it quietly to an installed app or a site that is used often; otherwise it may decline, and the answer can change later. */
+  M.persist = async function () {
+    try { if (!navigator.storage || !navigator.storage.persist) return false; if (navigator.storage.persisted && await navigator.storage.persisted()) return true; return !!(await navigator.storage.persist()); }
+    catch (e) { return false; }
+  };
+
+  /* ---------- offline: is everything needed to start with no network on this device? ---------- */
+  M.SHELL = "wdm-shell-v3"; M.VENDOR = "wdm-vendor-v1";   // the service worker's caches (sw.js)
+  var WARM = "gnano:engine-warm";
+  /** Remembers that the model runtime has run once while the service worker was in charge, which is what puts its files in the offline copy. */
+  M.markWarm = function () { try { if (navigator.serviceWorker && navigator.serviceWorker.controller) localStorage.setItem(WARM, M.LIB); } catch (e) {} };
+  /** { sw, app, fonts, engine, persisted, models } — each true when that part works offline right now. */
+  M.offline = async function () {
+    var o = { sw: false, app: false, fonts: false, engine: false, persisted: false, models: {} };
+    try { o.sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller); } catch (e) {}
+    try { o.app = !!(await caches.match("/ai", { cacheName: M.SHELL })) && !!(await caches.match("/js/gemini.js", { cacheName: M.SHELL, ignoreSearch: true })) && !!(await caches.match("/js/hf-worker.js", { cacheName: M.SHELL, ignoreSearch: true })); } catch (e) {}
+    try {
+      var ks = await (await caches.open(M.VENDOR)).keys(), lib = ks.some(function (k) { return /@huggingface\/transformers@/.test(k.url); });
+      o.fonts = ks.some(function (k) { return /bootstrap-icons/.test(k.url); }); o.engine = lib && localStorage.getItem(WARM) === M.LIB;
+    } catch (e) {}
+    try { o.persisted = (await M.storage()).persisted; } catch (e) {}
+    try { o.models = await M.cached(); } catch (e) {}
+    return o;
+  };
+  /** Has the service worker fetch the app and (optionally) the model runtime now, instead of waiting for them to be used. Resolves with its report, or null. */
+  M.precache = function (engine) {
+    return new Promise(function (res) {
+      if (!navigator.serviceWorker) return res(null);
+      var done = false, to = setTimeout(function () { if (!done) { done = true; res(null); } }, 90000);
+      navigator.serviceWorker.ready.then(function (reg) {
+        navigator.serviceWorker.addEventListener("message", function h(e) { if (e.data && e.data.type === "precached") { navigator.serviceWorker.removeEventListener("message", h); if (!done) { done = true; clearTimeout(to); res(e.data); } } });
+        (reg.active || navigator.serviceWorker.controller).postMessage({ type: "precache", engine: !!engine });
+      }, function () { if (!done) { done = true; res(null); } });
+    });
+  };
 })();

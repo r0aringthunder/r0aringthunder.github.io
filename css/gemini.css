@@ -339,3 +339,8 @@ body.g-setup-on .g-log, body.g-setup-on .g-form, body.g-setup-on #g-jump { displ
 .g-ring-mini { width: 16px; height: 16px; flex: none; transform: rotate(-90deg); } .g-ring-mini circle { fill: none; stroke-width: 2.4; } .g-ring-mini .bg { stroke: var(--line-2); } .g-ring-mini .arc { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 50.27; stroke-dashoffset: 50.27; transition: stroke-dashoffset .4s cubic-bezier(.3,.7,.3,1); }
 .g-form.loading .g-modelbtn { color: var(--fg); border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .g-form.loading .g-send, .g-form.loading #g-send { opacity: .6; }
+
+/* offline readiness, at the top of the model sheet */
+.g-off { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); padding: 12px 14px; display: grid; gap: 10px; } .g-off.warn { border-color: color-mix(in srgb, var(--accent) 35%, var(--line)); }
+.g-off-h { display: flex; align-items: center; gap: 12px; } .g-off-h > i { font-size: 20px; color: var(--accent); } .g-off.ok .g-off-h > i { color: var(--ok); } .g-off-h > div { flex: 1; min-width: 0; } .g-off-h b { display: block; font: 600 13.5px var(--sans); } .g-off-h small { font: 11.5px var(--mono); color: var(--muted); }
+.g-off-l { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; } .g-off-l li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; font: 12.5px var(--sans); } .g-off-l li i { font-size: 12px; } .g-off-l li.y i { color: var(--ok); } .g-off-l li.n i { color: var(--dim); } .g-off-l em { font: 11px var(--mono); font-style: normal; color: var(--dim); text-align: right; } .g-off-l li.y em { color: var(--ok); }

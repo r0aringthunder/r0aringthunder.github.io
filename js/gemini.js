@@ -745,14 +745,27 @@
       '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + '</div><div class="g-r-act">' + act + "</div></div>";
   }
   function dlText() { var p = sheet.dl; if (!p) return ""; return p.total ? Math.round(p.pct * 100) + "% · " + HFM.fmtBytes(p.bytes || 0) + " of " + HFM.fmtBytes(p.total) : "Starting…"; }
+  /** What it takes to start with no connection, as a checklist: the app, the model and its runtime, and the browser's promise to keep them. */
+  function offlineCard(o, info, conf) {
+    var hf = info.engine === "hf", mid = hf && conf.llm, rows = [
+      ["App, icons and fonts", o.app && o.fonts, o.sw ? "saved on this device" : "reload once so it can be saved"],
+      hf ? ["Model files", !!o.models[mid], "download the model below"] : ["Model", true, "built into Chrome"],
+      hf ? ["Model runtime", o.engine, o.sw ? "saved after the model starts once online" : "reload once, then start the model online"] : null,
+      ["Kept by the browser", o.persisted, "it may clear things when space is low"]
+    ].filter(Boolean), ready = rows.every(function (r) { return r[1]; }), cold = !!(navigator.onLine === false);
+    return '<div class="g-off ' + (ready ? "ok" : "warn") + '"><div class="g-off-h"><i class="bi bi-' + (cold ? "wifi-off" : ready ? "check2-circle" : "cloud-arrow-down") + '"></i><div><b>' + (ready ? "Works offline" : "Not ready for offline yet") + "</b><small>" + (cold ? "You’re offline right now" : ready ? "Everything is saved on this device" : "Save everything once, then no connection is needed") + "</small></div>" +
+      (ready ? "" : '<button type="button" class="btn btn-sm" id="s-off"' + (cold ? " disabled" : "") + '><i class="bi bi-download"></i> Make available offline</button>') + "</div>" +
+      '<ul class="g-off-l">' + rows.map(function (r) { return '<li class="' + (r[1] ? "y" : "n") + '"><i class="bi bi-' + (r[1] ? "check-lg" : "dash-lg") + '"></i><span>' + r[0] + "</span><em>" + (r[1] ? "ready" : r[2]) + "</em></li>"; }).join("") + "</ul></div>";
+  }
   async function renderEngine() {
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
     var body = $(".g-sheet-body", box), keep = body ? body.scrollTop : 0, open = {}; $$("details", box).forEach(function (x) { open[x.dataset.k] = x.open; });
-    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device, chromeOK = typeof window.LanguageModel !== "undefined";
+    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), off = await HFM.offline(), d = HFM.device, chromeOK = typeof window.LanguageModel !== "undefined";
     var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { var off = m[0] === "chrome" && !chromeOK; return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '"' + (off ? " disabled title=\"Not available in this browser\"" : "") + ">" + m[1] + "</button>"; }).join("");
     var now = info.engine === "chrome" ? "Chrome’s built-in Gemini Nano" : info.engine === "hf" ? esc(info.model) + " · " + (info.device === "webgpu" ? "GPU" : "CPU") : "No model available";
     var h = '<div class="g-sheet-h"><div><b>Models</b><small>' + (d.mobile ? "Phone" : "Computer") + (d.webgpu ? " · WebGPU" : " · CPU only") + (d.memoryGB ? " · ≥" + d.memoryGB + " GB" : "") + '</small></div><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div>' +
       '<div class="g-sheet-body"><div class="g-now"><i class="bi bi-' + (info.engine === "chrome" ? "cpu" : "box") + '"></i><div><small>Running now</small><b>' + now + "</b></div></div>" +
+      offlineCard(off, info, conf) +
       (eng.crashNote ? '<p class="g-note warn"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
       (sheet.dl && d.mobile ? '<p class="g-note"><i class="bi bi-phone"></i> Keep this screen on while it downloads. If you leave, it picks up where it stopped.</p>' : "") +
       '<div class="g-seg" role="group" aria-label="Engine">' + seg + '</div><p class="g-set-d">' + (mode === "auto" ? "Auto uses Chrome’s own model when this browser has one, otherwise an open model that runs in this tab." : mode === "chrome" ? "Chrome manages and downloads this model itself." : "Open models from Hugging Face, saved in this browser and used offline. Nothing you type leaves your device.") + "</p>" +
@@ -770,6 +783,11 @@
     $("#s-hf-add").addEventListener("click", function () {
       var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; }
       var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs }); renderEngine();
+    });
+    var ob = $("#s-off"); if (ob) ob.addEventListener("click", async function () {
+      ob.disabled = true; ob.innerHTML = '<span class="g-mini-spin"></span> Preparing…';
+      var kept = await HFM.persist(), r = await HFM.precache(info.engine === "hf");
+      toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it."); renderEngine();
     });
     var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
     $$(".g-r", box).forEach(function (row) {
@@ -1058,6 +1076,7 @@
       banner("bad", '<i class="bi bi-cpu"></i><div><b>This browser can’t run Gemini Nano yet.</b> You can still read and export saved chats. The page uses Chrome’s built-in <code>LanguageModel</code> API. What it needs:' + reqList() + helpBlock() + "</div>"); bannerWire(); return;
     }
     S.engine = await NanoEngine.info(); caps.api = true; drawModelBtn();
+    if (window.HFModels) HFModels.persist();   // ask quietly on every start (an installed app is usually granted it): downloaded models must never be cleared to make room
     diag("api", "Engine", S.engine.engine === "chrome" ? "Chrome Gemini Nano" : S.engine.engine === "hf" ? S.engine.model + " · " + S.engine.device : "none", S.engine.engine ? "ok" : "bad");
     if (S.engine.engine === "hf") diag("gpu", "WebGPU", HFModels.device.webgpu ? "yes" : "no — CPU", HFModels.device.webgpu ? "ok" : "warn");
     var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };

@@ -94,6 +94,7 @@
     var c = E.hfConf(), plan = HF.plan(model, c.device), key = kind + "|" + id + "|" + plan.device + "|" + plan.dtype;
     if (W.loaded[kind] === key) return { model: model, plan: plan };
     var cached = await HF.isCached(id);
+    if (!cached) HF.persist();   // before the first byte: a half-kept model is worse than none
     if (!cached) log("huggingface.co", "downloading " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") — saved in your browser");
     if (HF.device.mobile || (HF.device.memoryGB && HF.device.memoryGB <= 4)) {   // one model in memory at a time on small devices
       Object.keys(W.loaded).forEach(function (k) { if (k !== kind && W.loaded[k]) { try { call({ type: "unload", kind: k }); } catch (e) {} delete W.loaded[k]; } });
@@ -106,7 +107,7 @@
       if (kind === "llm" && W.loaded.llm && W.loaded.llm !== key) { E.stopWorker(); }   // a different chat model: end the worker so the old one's memory is certainly released
       try { await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; pend = m; if (!tmr) tmr = setTimeout(flushP, 120); } }, null, signal); }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
-      W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); if (!cached) { HF.persist(); emit("cached", { model: model }); }
+      W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); HF.markWarm(); HF.persist(); if (!cached) emit("cached", { model: model });
       if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
         // Some GPUs / drivers turn 4-bit fp16 models into noise. Ask for a few words; if the reply isn't text, run this model on the CPU instead.
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
