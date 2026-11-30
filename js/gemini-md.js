@@ -3,9 +3,29 @@
 (function () {
   "use strict";
   function esc(s) { return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }
+  /* Links: every URL, known domain, markdown link and site path becomes an anchor that opens in a new tab. */
+  var A = ' target="_blank" rel="noopener noreferrer"';
+  var PATHS = "resume|projects|photography|contact|team|ai|gemini|map";
+  var DOMAINS = "(?:[a-z0-9-]+\\.)*(?:southshore\\.photo|wdmvii\\.com|qualgent\\.ai|github\\.com|linkedin\\.com)";
+  var LINK_RE = new RegExp("(https?:\\/\\/[^\\s<]+|\\b" + DOMAINS + "(?:\\/[^\\s<]*)?|(?:^|(?<=[\\s(\"'>]))\\/(?:" + PATHS + ")(?:[?#][^\\s<]*)?(?![\\w\\/-]))", "gi");
+  function linkify(html) {
+    var inA = 0;
+    return html.split(/(<[^>]+>)/).map(function (part) {
+      if (part.charAt(0) === "<") { if (/^<a[\s>]/i.test(part)) inA++; else if (/^<\/a>/i.test(part)) inA--; return part; }
+      if (inA > 0) return part;
+      return part.replace(LINK_RE, function (m) {
+        var tail = /[.,;:!?)\]]+$/.exec(m); tail = tail ? tail[0] : ""; var core = tail ? m.slice(0, -tail.length) : m;
+        if (!core) return m;
+        var href = core.charAt(0) === "/" ? core : /^https?:/i.test(core) ? core : "https://" + core;
+        return '<a href="' + href.replace(/"/g, "&quot;") + '"' + A + ">" + core + "</a>" + tail;
+      });
+    }).join("");
+  }
   function inline(s) {
-    return esc(s).replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
+    var h = esc(s).replace(/\[([^\]\n]+)\]\(((?:https?:\/\/|\/)[^)\s]+)\)/g, function (m, t, u) { return '<a href="' + u + '"' + A + ">" + t + "</a>"; })
+      .replace(/`([^`\n]+)`/g, "<code>$1</code>").replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
       .replace(/(^|[^*])\*([^*\s][^*\n]*)\*/g, "$1<em>$2</em>");
+    return linkify(h);
   }
   function table(rows) {
     var cells = function (r) { return r.replace(/^\s*\||\|\s*$/g, "").split("|").map(function (c) { return inline(c.trim()); }); };

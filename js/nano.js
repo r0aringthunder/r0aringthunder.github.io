@@ -189,7 +189,7 @@
         var u = document.createElement("div"); u.className = "nano-q"; u.textContent = q; thread.appendChild(u);
         var a = document.createElement("div"); a.className = "nano-a"; a.innerHTML = '<span class="nano-skel"></span>'; thread.appendChild(a);
         try { await Nano.stream(session, q, { signal: ctl.signal, onText: function (t) { a.innerHTML = Nano.render(t) + '<span class="nano-caret"></span>'; } }); a.querySelector(".nano-caret") && a.querySelector(".nano-caret").remove(); }
-        catch (e) { a.innerHTML = e && e.name === "AbortError" ? a.innerHTML : "<p class=\"muted\">I couldn’t answer that — try the <a href=\"/contact\">contact page</a>.</p>"; }
+        catch (e) { a.innerHTML = e && e.name === "AbortError" ? a.innerHTML : "<p class=\"muted\">I couldn’t answer that — try the <a href=\"/contact\" target=\"_blank\" rel=\"noopener\">contact page</a>.</p>"; }
         try { if (window.posthog && posthog.capture) posthog.capture("nano_ask", { chars: q.length }); } catch (e) {}
         busy = false; ctl = null; u.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
       }
