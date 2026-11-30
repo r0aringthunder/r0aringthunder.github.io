@@ -316,3 +316,13 @@ body.g-sheet-on { overflow: hidden; }
   .g-hint { display: none; }
   body.app-page .nav .kbtn { display: none; }
 }
+
+/* ---- queued message ---- */
+.g-queue { display: flex; align-items: center; gap: 10px; margin: 0 4px 8px; padding: 8px 12px; border: 1px dashed var(--line-2); border-radius: 12px; background: var(--bg-2); font-size: 13px; color: var(--muted); } .g-queue[hidden] { display: none; } .g-queue > i { color: var(--accent); } .g-queue span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .g-queue b { color: var(--fg); font-weight: 600; margin-right: 4px; }
+/* ---- first-run setup screen (no model on this device yet) ---- */
+body.g-setup-on .g-log, body.g-setup-on .g-form, body.g-setup-on #g-jump { display: none; }
+.g-banner.setup { flex: 1; margin: 0; padding: 24px; border: 0; border-radius: 0; background: transparent; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.g-banner.setup .g-setup { display: grid; justify-items: center; gap: 12px; max-width: 420px; } .g-banner.setup .g-brand-orb { width: 56px; height: 56px; } .g-banner.setup h2 { margin: 4px 0 0; font: 700 22px var(--sans); } .g-banner.setup p { margin: 0; color: var(--muted); line-height: 1.55; }
+.g-banner.setup .btn { min-height: 48px; padding: 0 22px; font-size: 15px; } .g-banner.setup small { color: var(--dim); font-size: 12.5px; }
+.g-banner.setup > div { width: 100%; max-width: 420px; flex: none; }
+@media (max-width: 760px) { .g-banner.setup .btn { width: 100%; justify-content: center; } .g-banner.setup { padding: 20px 18px; } }

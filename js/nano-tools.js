@@ -295,7 +295,7 @@
       Returns "" when any call needs the model to interpret it (site facts, chats…), and the chat then answers as usual. */
   var f1 = function (n) { return String(Math.round(n * 100) / 100); };
   var DIRECT = {
-    calculator: function (r) { return "**" + r.expression + " = " + r.result + "**"; },
+    calculator: function (r) { return "`" + String(r.expression).replace(/`/g, "") + "` = **" + r.result + "**"; },
     datetime: function (r) { return "It’s **" + r.local + "** (" + String(r.timezone).replace(/_/g, " ") + ")."; },
     convert_units: function (r) { return "**" + r.value + " " + r.from + " = " + f1(r.result) + " " + r.to + "**"; },
     weather: function (r) {
@@ -312,9 +312,28 @@
     return parts.join("\n\n");
   };
 
+
+  /** "What tools do you have?" is about the page, not the world: answer it from the real tool list instead of letting a model guess. */
+  var META = /\b(what|which|list|show|tell me)\b[^?.!\n]{0,50}\b(tools?|abilities|capabilit\w+|functions|skills)\b|\bwhat can you (do|help)|\bdo you have (any )?(tools|access)\b|\bwhat (do you )?have access to\b|\bwhat are you able to\b/i;
+  T.isMeta = function (text) { return META.test(String(text || "")); };
+  T.toolsAnswer = function (enabled) {
+    var net = pref("net", false) === true, all = T.tools, on = T.available(enabled), out = [];
+    if (!on.length) return "I don’t have any tools turned on in this chat. Switch some on under **Settings → Agent** and I can calculate, check the time, convert units, look things up and more.";
+    out.push("Here’s what I can use in this chat. I’ll pick one automatically when your message needs it:");
+    ["local", "site", "app", "web"].forEach(function (g) {
+      var list = on.filter(function (t) { return t.group === g; }); if (!list.length) return;
+      out.push("**" + T.GROUPS[g] + "**\n" + list.map(function (t) { return "- `" + t.name + "` — " + t.description + (t.net ? " (uses " + t.net + ")" : ""); }).join("\n"));
+    });
+    var off = all.filter(function (t) { return t.group === "web" && (enabled || []).indexOf(t.name) > -1 && !net; });
+    if (off.length) out.push("*Internet tools (" + off.map(function (t) { return t.name; }).join(", ") + ") are enabled for this chat but switched off globally — turn on **Allow internet tools** under Settings → Agent.*");
+    out.push("Try: “what’s 18% of 2340?”, “what time is it in Tokyo?”, “weather in Hammond, Louisiana”.");
+    return out.join("\n\n");
+  };
+
   /** Runs the router loop. `create(system)` must return a fresh LanguageModel session. Resolves { calls, aborted }. */
   T.route = async function (o) {
     var tools = T.available(o.enabled).slice(), calls = [], steps = Math.max(1, Math.min(4, o.steps || 3));
+    if (T.isMeta(o.text)) return { calls: calls, aborted: false, direct: T.toolsAnswer(o.enabled) };
     if (!tools.length) return { calls: calls, aborted: false };
     var schema = { type: "object", properties: { action: { type: "string", enum: ["call", "done"] }, tool: { type: "string", enum: tools.map(function (t) { return t.name; }) }, args: { type: "string" } }, required: ["action"] };
     var system = "You are the tool-routing step of an assistant. Decide whether a tool is needed to answer the user's latest message.\n" +

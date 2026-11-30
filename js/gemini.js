@@ -379,6 +379,22 @@
       if (c.omit) o.omitResponseConstraintInput = true; return o;
     } catch (e) { toast("Structured output is off: " + e.message); return null; }
   }
+  /* ---------- one queued message: type while a reply is running and it goes out right after ---------- */
+  function drawQueue() {
+    var q = $("#g-queue"); if (!q) return; if (!S.queued) { q.hidden = true; q.innerHTML = ""; return; }
+    var t = S.queued.text || (S.queued.atts.length + " attachment" + (S.queued.atts.length === 1 ? "" : "s"));
+    q.hidden = false; q.innerHTML = '<i class="bi bi-hourglass-split"></i><span><b>Next</b> ' + esc(t.length > 70 ? t.slice(0, 70) + "…" : t) + '</span><button type="button" class="g-link" id="g-q-x">remove</button>';
+    $("#g-q-x").addEventListener("click", function () { S.queued = null; drawQueue(); ui.input.focus(); });
+  }
+  function queueMsg() {
+    var text = ui.input.value.trim(), atts = S.atts.slice(); if (!text && !atts.length || !S.chat) return;
+    if (S.queued) { toast("One message is already waiting. It sends when this reply ends — remove it to change it."); return; }
+    S.queued = { text: text, atts: atts, chat: S.chat.id }; ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts(); drawQueue(); drawHint();
+  }
+  function flushQueue() {
+    var q = S.queued; if (!q) return; S.queued = null; drawQueue();
+    if (S.chat && S.chat.id === q.chat) setTimeout(function () { send(q.text, { atts: q.atts }); }, 0);
+  }
   async function send(text, opts) {
     opts = opts || {};
     if (S.busy || !S.ready || !S.chat) return;
@@ -419,7 +435,7 @@
       // Tools: a short router session decides whether any tool would help, we run them here, and the chat session
       // (below) then answers with the results in front of it. See js/nano-tools.js.
       var calls = [], skipModel = false, toolNote = "", directText = "";
-      if (toolsOn(chat)) {
+      if (toolsOn(chat) || (window.NanoTools && chat.settings.tools && chat.settings.tools.on && NanoTools.isMeta(text))) {
         abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
         var routed = await NanoTools.route({
           text: text, recent: recentContext(chat), chat: chat, enabled: chat.settings.tools.enabled, steps: chat.settings.tools.steps, signal: S.ctl.signal, noLLM: !(S.engine && S.engine.engine === "chrome"), direct: !(S.engine && S.engine.engine === "chrome"),
@@ -484,7 +500,7 @@
       }
       if (!errMsg && !stopped) { afterReply(chat, session); }
     } catch (e) { sessionError(e); }
-    S.ctl = null; setBusy(false); ui.input.focus(); drawHint();
+    S.ctl = null; setBusy(false); ui.input.focus(); drawHint(); flushQueue();
   }
   async function afterReply(chat, session) {
     var pct = chat.usage.eff ? chat.usage.used / chat.usage.eff * 100 : 0;
@@ -890,7 +906,7 @@
   /* ---------- wiring ---------- */
   function wire() {
     ui.form.addEventListener("submit", function (e) { e.preventDefault(); if (S.busy && S.ctl) S.ctl.abort(); else send(); });
-    ui.input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) send(); } });
+    ui.input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!S.busy) send(); else queueMsg(); } });
     ui.input.addEventListener("input", function () { ui.input.style.height = "auto"; ui.input.style.height = Math.min(ui.input.scrollHeight, 180) + "px"; drawHint(); });
     document.addEventListener("keydown", function (e) { if (e.key === "Escape") { if (S.busy && S.ctl) S.ctl.abort(); closePanels(); } });
     ui.attach.addEventListener("click", function () { ui.file.click(); }); ui.file.addEventListener("change", function () { addAtt(ui.file.files); ui.file.value = ""; });
@@ -974,7 +990,7 @@
   function bannerWire() { $$("[data-copy]", ui.banner).forEach(function (b) { b.addEventListener("click", function () { copy(b.dataset.copy, function () { toast("Copied — paste it into a new tab."); }); }); }); }
 
   async function startModel() {
-    banner("", '<div class="g-spin"></div><div style="flex:1"><b id="g-load-t">Preparing the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
+    banner(document.body.classList.contains("g-setup-on") ? "setup" : "", '<div class="g-spin"></div><div style="flex:1"><b id="g-load-t">Preparing the model…</b><div class="g-dl"><i id="g-dl-bar"></i></div><span class="mono muted" id="g-dl-txt"></span></div><button class="btn btn-sm" id="g-dl-cancel" type="button">cancel</button>');
     S.createCtl = new AbortController(); $("#g-dl-cancel").addEventListener("click", function () { S.createCtl.abort(); });
     // If Chrome is slow to bring the model up (common right after a hard refresh), say so and offer a clean restart.
     var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); if (t && !S.ready) t.textContent = "Taking longer than usual — Chrome may still be loading the model…"; if (c) c.textContent = "restart"; }, 12000);
@@ -984,7 +1000,8 @@
         if (bar) bar.style.width = p * 100 + "%"; if (tx) tx.textContent = p >= 1 ? "download complete" : (p * 100).toFixed(0) + "%";
         if (ti && p >= 1) ti.textContent = "Starting the model…";   // after the download Chrome still loads it into memory
       });
-      clearTimeout(slow); S.ready = true; S.createCtl = null; sheet.dl = null; if (S.closeOnReady) { S.closeOnReady = false; closeModelMenu(); toast(modelName() + " is ready."); } banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
+      clearTimeout(slow); try { S.engine = await NanoEngine.info(); drawModelBtn(); if (NanoEngine.crashNote) { toast(NanoEngine.crashNote); NanoEngine.crashNote = ""; } } catch (x) {}
+      S.ready = true; S.createCtl = null; document.body.classList.remove("g-setup-on"); sheet.dl = null; if (S.closeOnReady) { S.closeOnReady = false; closeModelMenu(); toast(modelName() + " is ready."); } banner(); lock(false); setBadge("model ready · on-device", "ok"); diag("model", "Model", "ready", "ok"); drawMeters(); syncPanel(); renderList(); ui.input.focus();
     } catch (e) {
       clearTimeout(slow); S.createCtl = null; if (e && e.name === "AbortError") { init(true); return; }
       banner("bad", '<i class="bi bi-exclamation-triangle"></i><div><b>Couldn’t start the model</b><br>' + esc((e && e.message) || String(e)) + '</div><button class="btn btn-sm" id="g-retry" type="button">try again</button>'); $("#g-retry").addEventListener("click", startModel);
@@ -1018,9 +1035,13 @@
     else if (caps.avail === "downloadable" || caps.avail === "downloading") {
       setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
       var hfe = S.engine && S.engine.engine === "hf", mob = HFModels.device.mobile;
-      banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div>' + (hfe
-        ? "<b>Get " + esc(S.engine.model) + "</b><span class=\"g-bsub\">" + HFModels.fmtBytes(S.engine.size) + " one-time download · saved on this device · works offline" + (mob ? " · use Wi‑Fi" : "") + '</span><a href="#" data-open-model class="g-blink">Choose a different model</a>'
-        : "<b>Download Gemini Nano</b><span class=\"g-bsub\">Chrome keeps one copy on your device, shared between sites. A one-time download of several GB, then it works offline. Use an unmetered connection.</span>") + '</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "Resume" : "Download") + "</button>");
+      var empty = !S.chat || !S.chat.messages.length; document.body.classList.toggle("g-setup-on", empty);
+      var what = hfe ? S.engine.model : "Gemini Nano", size = hfe ? HFModels.fmtBytes(S.engine.size) : "a few GB";
+      banner(empty ? "setup" : "warn", empty
+        ? '<div class="g-setup"><span class="g-brand-orb" aria-hidden="true"></span><h2>Set up your private AI</h2><p>It runs entirely on this ' + (mob ? "phone" : "device") + ' — nothing you type is sent anywhere. Download it once and it works offline.</p>' +
+          '<button class="btn btn-p" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "Resume " : "Download ") + esc(what) + " · " + size + "</button>" +
+          (hfe ? '<a href="#" data-open-model class="g-blink">Choose a different model</a>' : "") + "<small>" + (mob ? "Use Wi‑Fi and keep this screen open while it downloads." : "Keep this tab open while it downloads.") + "</small></div>"
+        : '<i class="bi bi-cloud-arrow-down"></i><div><b>Get ' + esc(what) + '</b><span class="g-bsub">' + size + ' one-time download</span><a href="#" data-open-model class="g-blink">Choose a different model</a></div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> Download</button>');
       $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
       if (S.autoDl) { S.autoDl = false; $("#g-dl").click(); }
       var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); openModelMenu(); });

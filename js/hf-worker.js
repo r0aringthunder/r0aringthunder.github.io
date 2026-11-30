@@ -69,6 +69,7 @@ async function count(m) {
 function sampling(p) {
   p = p || {}; var o = { max_new_tokens: p.max_new_tokens || 512, do_sample: !!p.do_sample };
   if (o.do_sample) { o.temperature = p.temperature || 0.7; if (p.top_p) o.top_p = p.top_p; if (p.top_k) o.top_k = p.top_k; }
+  if (p.repetition_penalty) o.repetition_penalty = p.repetition_penalty;
   return o;
 }
 

@@ -80,7 +80,8 @@
     var c = pref("hf", {}) || {}; HF.addCustom(c.custom);
     var llm = c.llm && HF.byId(c.llm) ? c.llm : HF.recommend().id, lm = HF.byId(llm);
     if (HF.device.checked && lm && HF.fit(lm, HF.plan(lm, c.device || "auto")).level === "block") llm = HF.recommend().id;   // never start a model this device can't hold
-    return { llm: llm, vlm: c.vlm === undefined ? "HuggingFaceTB/SmolVLM-256M-Instruct" : c.vlm, asr: c.asr === undefined ? "onnx-community/whisper-tiny.en" : c.asr, device: c.device || "auto", custom: c.custom || [] };
+    var bad = c.gpuBad || [], dev = c.device || "auto"; if (bad.indexOf(llm) > -1 && dev !== "webgpu") dev = "wasm";   // this GPU produced garbage for this model: stay on the CPU
+    return { llm: llm, gpuBad: bad, vlm: c.vlm === undefined ? "HuggingFaceTB/SmolVLM-256M-Instruct" : c.vlm, asr: c.asr === undefined ? "onnx-community/whisper-tiny.en" : c.asr, device: dev, custom: c.custom || [] };
   };
   E.setHfConf = function (patch) { setPref("hf", Object.assign({}, pref("hf", {}), patch)); E.refresh(); };
   W.loaded = {};
@@ -100,6 +101,11 @@
     try {
       await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); } }, null, signal);
       W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); if (!cached) { HF.persist(); emit("cached", { model: model }); }
+      if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
+        // Some GPUs / drivers turn 4-bit fp16 models into noise. Ask for a few words; if the reply isn't text, run this model on the CPU instead.
+        var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
+        if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
+      }
     } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: model, plan: plan };
   };
@@ -118,6 +124,8 @@
     else E.crashNote = "Loading " + nm + " ran out of memory on this device. Try a different browser, or close other tabs and apps first.";
     setPref("hf", c);
   })();
+  /** Is this plausible language? Garbage from a broken GPU path is mostly digits and symbols. */
+  function sane(t) { t = String(t || "").trim(); if (t.length < 3) return false; var letters = (t.match(/[A-Za-z\u00C0-\u024F ]/g) || []).length; return letters / t.length > 0.7 && /[A-Za-z]{2,}/.test(t); }
   /** Asks before fetching a model mid-chat (voice or vision). The page may replace E.consent with something nicer. */
   E.consent = function (model, plan) { return Promise.resolve(window.confirm("Download " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") from huggingface.co?\n\nIt is saved in this browser, so it only happens once, and it runs on your device.")); };
   async function ensureWithConsent(kind, signal) {
@@ -198,7 +206,7 @@
     var msgs = this._msgs([{ role: "user", content: userText }]), reserve = Math.min(384, Math.floor(this.contextWindow / 4)), n = turn.images.length ? 0 : await this._count(msgs, true);   // a picture question goes to the vision model, which reads only the question
     while (n + reserve > this.contextWindow && this.hist.length >= 2) { this.hist.splice(0, 2); msgs = this._msgs([{ role: "user", content: userText }]); n = await this._count(msgs, true); this._emit("contextoverflow"); }
     if (n + 64 > this.contextWindow) throw dom("QuotaExceededError", "The input is too large for the model's context window.", { requested: n, contextWindow: this.contextWindow });
-    var params = { max_new_tokens: Math.max(64, Math.min(HF.device.mobile ? 320 : 512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95 };
+    var params = { max_new_tokens: Math.max(64, Math.min(HF.device.mobile ? 320 : 512, this.contextWindow - n)), do_sample: this.sample && this.temp > 0, temperature: this.temp || 0.7, top_k: this.topK || undefined, top_p: 0.95, repetition_penalty: 1.1 };
     var text = "", tries = 0, pending = msgs;
     for (;;) {
       var out;
