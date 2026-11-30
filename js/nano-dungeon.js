@@ -167,87 +167,151 @@
     if (s.over === 2) return "The fire up above burns on without " + nm + ". Wake up again?";
     if (s.ph === "intro") return s.st === 0 ? "Cold stone under your cheek. The smell of old smoke. You can’t remember how you got here.\n\nWhat do you remember?" : "Something in the dark is waiting to hear it.\n\nWhat is your name?";
     if (s.ph === "room") return ["The room is cold and utterly dark. Somewhere close, flint waits.", "The fire is smoldering. Shadows lean in.", "The fire is flickering. The walls of the room come back, one by one.", "The fire burns steadily. An iron door glints in the north wall.", "The fire roars. For a moment, you almost feel safe."][s.fire] + (s.str === 1 ? "\n\nA ragged stranger sits at the edge of the light, watching you." : "");
-    if (e.k === "beast") return "A " + e.n + " blocks the way." + (e.hp < (e.boss ? 12 : 4) ? " It looks badly hurt." : "") + (e.boss ? " The Warden is enormous, and in no hurry." : "");
+    if (e.k === "beast") return "A " + e.n + " blocks the way." + (e.hp < (e.boss ? 10 : 4) ? " It looks badly hurt." : "") + (e.boss ? " The Warden is enormous, and in no hurry." : "");
     if (e.k === "chest") return "An old chest sits in a niche, its lock gone green with age.";
     if (e.k === "riddle") return "A shrine of black glass whispers:\n\n“" + RIDDLES[e.i].q + "”";
     if (e.k === "merchant") return "A hooded peddler waits beside a lantern. “Scrap buys breath,” they murmur.";
     if (e.k === "rest") return "A dead campfire, still faintly warm. No one is near.";
     return "The way is quiet. Stairs lead on, down; the fire’s light is far behind you.";
   }
-  function chips(s) {
-    var c = [];
-    if (s.ph !== "intro") c.push(["health", s.hp + "/" + s.mhp]);
-    if (s.fire || s.ph === "room") c.push(["fire", FIRE[s.fire]]);
-    if (s.wood || s.str) c.push(["wood", s.wood]);
-    if (s.fur) c.push(["fur", s.fur]);
-    if (s.scrap) c.push(["scrap", s.scrap]);
-    if (s.wp) c.push(["weapon", "spear"]);
-    return c;
+  function stats(s) {
+    var o = [];
+    if (s.ph !== "intro") o.push({ k: "health", v: s.hp + "/" + s.mhp, p: Math.round(Math.max(0, s.hp) / s.mhp * 100) });
+    if (s.ph === "room") o.push({ k: "fire", v: FIRE[s.fire], n: s.fire });
+    if (s.ph === "dg") o.push({ k: "depth", v: s.dep + " of 5" });
+    return o;
   }
-  function scene(s, L) {
-    var e = s.enc;
-    return { state: s, title: titleOf(s), text: textOf(s), lines: L || [], choices: choices(s), chips: chips(s), fire: s.ph === "room" ? s.fire : -1, over: s.over,
+  function inv(s) {
+    var o = [];
+    if (s.wood || s.str) o.push({ k: "wood", v: s.wood }); if (s.fur || s.trap) o.push({ k: "fur", v: s.fur }); if (s.scrap) o.push({ k: "scrap", v: s.scrap });
+    if (s.wp) o.push({ k: "spear", v: "✓" }); if (s.hut) o.push({ k: "hut", v: "✓" });
+    return o;
+  }
+  /** Everything the card draws, and (in `state`) everything the game needs to carry on. `log` keeps the last few things that happened, newest first. */
+  function scene(s, lines, prev) {
+    var e = s.enc, L = lines || [];
+    return { state: s, title: titleOf(s), text: textOf(s), log: L.slice().reverse().concat(prev || []).slice(0, 4), nl: L.length, stats: stats(s), inv: inv(s), choices: choices(s), over: s.over,
       say: s.over ? "" : s.ph === "intro" && s.st === 1 ? "type your name…" : e && e.k === "riddle" ? "speak your answer…" : "or try something else…" };
   }
+  T.dungeon = { step: step, fresh: fresh, scene: scene, choices: choices };
 
-  /** The newest game state in this chat: the last `dungeon` card that was saved with one. */
-  function load(chat) {
-    var ms = (chat && chat.messages) || [];
-    for (var i = ms.length - 1; i >= 0; i--) { var ts = ms[i].tools; if (!ts) continue; for (var j = ts.length - 1; j >= 0; j--) if (ts[j].name === "dungeon" && ts[j].view && ts[j].view.state) return ts[j].view.state; }
-    return null;
-  }
-  T.dungeon = { step: step, fresh: fresh, scene: scene, choices: choices, load: load };
+  /** Starting a game is the only thing the chat does: the card plays itself from there, locally, with no model in the loop. */
+  T.register({ name: "dungeon", silent: true, group: "local", icon: "fire", description: "A small text adventure in the spirit of A Dark Room: light a fire, gather wood, meet a stranger, then descend into the dungeon. Opens an interactive game card.",
+    hint: "Use it when the visitor wants to play the dark room / dungeon / text adventure game. It opens a game that plays itself, so add nothing after it.",
+    args: {},
+    run: function () { var sc = scene(fresh(), ["You open your eyes. Nothing changes."]), out = { game: "The Dark Room", started: true }; Object.defineProperty(out, "_v", { value: sc, enumerable: false }); return out; },
+    view: function (r) { return r && r._v ? r._v : null; }, brief: function () { return "new game"; }, direct: function () { return ""; } });
 
-  T.register({ name: "dungeon", group: "local", icon: "fire", description: "A small text adventure in the spirit of A Dark Room: light a fire, gather wood, meet a stranger, then descend into the dungeon. Each turn shows the visitor a multiple-choice question and a box to type their own move.",
-    hint: "Use it when the visitor wants to play the dark room / dungeon / text adventure game, and on every turn of that game (their messages start with ▸). The card already shows the situation and the choices, so do NOT list options: describe what_happened in one to three atmospheric sentences in the second person, then stop.",
-    args: { action: arg("string", "new to start a game, play to take a turn, look to show the current scene again", false), input: arg("string", "what the player chose or typed this turn", false) },
-    run: function (a, ctx) {
-      var prev = load(ctx && ctx.chat), act = String(a.action || "play").toLowerCase(), s, res;
-      if (act === "new" || !prev) { s = fresh(); res = { lines: ["You open your eyes. Nothing changes."] }; }
-      else { s = JSON.parse(JSON.stringify(prev)); res = act === "look" ? { lines: [], noop: true } : step(s, a.input); }
-      var sc = scene(s, res.lines), out = { game: "The Dark Room", scene: sc.title, what_happened: res.lines.join(" "), situation: sc.text.replace(/\n+/g, " "), options: sc.choices.filter(function (c) { return !c.off; }).map(function (c) { return c.label; }), status: sc.chips.map(function (c) { return c[0] + " " + c[1]; }).join(", ") };
-      if (s.over) out.game_over = s.over === 1 ? "the player won" : "the player died";
-      Object.defineProperty(out, "_v", { value: sc, enumerable: false }); return out;
-    },
-    view: function (r) { return r && r._v ? r._v : null; }, brief: function (r) { return r.scene; },
-    direct: function (r) { return (r.what_happened || r.situation) + (r.game_over ? "\n\n**" + (r.game_over === "the player won" ? "You made it out." : "You died.") + "**" : ""); } });
-
-  /* ---------- the card ---------- */
+  /* ---------- drawing ---------- */
   var KEY = ["A", "B", "C", "D", "E", "F", "G"];
-  function render(v, c) {
-    var pips = v.fire >= 0 ? '<span class="pips" title="fire">' + [1, 2, 3, 4].map(function (i) { return '<i class="' + (v.fire >= i ? "on" : "") + '"></i>'; }).join("") + "</span>" : "";
-    var chips = v.chips.map(function (c) { return "<span><em>" + esc(c[0]) + "</em><b>" + esc(c[1]) + "</b></span>"; }).join("");
-    var text = String(v.text).split(/\n\n/).map(function (p) { return "<p>" + esc(p) + "</p>"; }).join("");
-    var opts = v.choices.map(function (o, i) { return '<button type="button" class="tw-dgo' + (o.off ? " off" : "") + '" data-dg="' + esc(o.label) + '" style="--i:' + i + '"' + (o.off ? " disabled" : "") + "><kbd>" + KEY[i] + "</kbd><span><b>" + esc(o.label) + "</b>" + (o.desc ? "<small>" + esc(o.desc) + "</small>" : "") + "</span></button>"; }).join("");
-    var form = v.say ? '<form class="tw-dgform" autocomplete="off"><input name="say" maxlength="120" placeholder="' + esc(v.say) + '" aria-label="Type your own action"><button type="submit" aria-label="Send"><i class="bi bi-arrow-return-left"></i></button></form>' : "";
-    return '<div class="tw tw-dg' + (v.over ? " over" : "") + (c && c.answered ? " done" : "") + '"><header class="tw-dgh"><span><i class="bi bi-fire"></i>The Dark Room' + pips + "</span><small>" + esc(v.title) + "</small></header>" + (chips ? '<div class="tw-dgchips">' + chips + "</div>" : "") + '<div class="tw-dgtext">' + text + '</div><div class="tw-dgopts">' + opts + "</div>" + form + "</div>";
+  function stHTML(c) { return '<div class="tw-dgst" data-k="' + esc(c.k) + '"><em>' + esc(c.k) + "</em><b>" + esc(c.v) + "</b>" + (c.p != null ? '<i class="bar"><u style="width:' + c.p + '%"></u></i>' : "") + (c.n != null ? '<span class="pips">' + [1, 2, 3, 4].map(function (i) { return '<i class="' + (c.n >= i ? "on" : "") + '"></i>'; }).join("") + "</span>" : "") + "</div>"; }
+  function itHTML(c) { return '<span class="tw-dgit" data-k="' + esc(c.k) + '"><em>' + esc(c.k) + "</em><b>" + esc(c.v) + "</b></span>"; }
+  function optHTML(o, i) { return '<button type="button" class="tw-dgo' + (o.off ? " off" : "") + '" data-dg="' + esc(o.label) + '" style="--i:' + i + '"' + (o.off ? " disabled" : "") + "><kbd>" + KEY[i] + "</kbd><span><b>" + esc(o.label) + "</b>" + (o.desc ? "<small>" + esc(o.desc) + "</small>" : "") + "</span></button>"; }
+  function paras(t) { return String(t).split(/\n\n/); }
+  function render(v) {
+    return '<div class="tw tw-dg' + (v.over ? " over" : "") + '"><header class="tw-dgh"><span><i class="bi bi-fire"></i>The Dark Room</span><small class="t">' + esc(v.title) + "</small></header>" +
+      '<div class="tw-dgstats">' + v.stats.map(stHTML).join("") + '</div><div class="tw-dginv">' + v.inv.map(itHTML).join("") + '</div><div class="tw-dglog">' + (v.log || []).map(function (l) { return "<p>" + esc(l) + "</p>"; }).join("") + "</div>" +
+      '<div class="tw-dgtext">' + paras(v.text).map(function (p) { return "<p>" + esc(p) + "</p>"; }).join("") + '</div><div class="tw-dgopts">' + v.choices.map(optHTML).join("") + '</div><div class="tw-dgq" aria-live="polite"></div>' +
+      '<form class="tw-dgform" autocomplete="off"' + (v.say ? "" : " hidden") + '><input name="say" maxlength="120" placeholder="' + esc(v.say || "") + '" aria-label="Type your own action"><button type="submit" aria-label="Send"><i class="bi bi-arrow-return-left"></i></button></form></div>';
   }
   UI.add("dungeon", render, '<div class="tw tw-dgrun run"><div class="tw-skel w"></div><div class="tw-skel s"></div><div class="tw-skel"></div></div>');
 
-  /* ---------- behaviour: a click or a typed line becomes the next chat message ---------- */
-  function say(card, text) { var d = { text: text, card: card, ok: false }; window.dispatchEvent(new CustomEvent("nano:say", { detail: d })); return d.ok; }
+  /* ---------- updating it in place ---------- */
+  var calm = function () { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } };
+  function bump(n, dir) { n.classList.remove("bump", "up", "down"); void n.offsetWidth; n.classList.add("bump"); if (dir) n.classList.add(dir); }
+  /** Rows keyed by name (health, fire, wood…): a changed value pulses in place, a new row fades in, a vanished one fades out. */
+  function sync(box, items, html, sel) {
+    var old = {}, seen = {}; [].forEach.call(box.querySelectorAll(sel), function (n) { old[n.dataset.k] = n; });
+    items.forEach(function (it) {
+      var n = old[it.k]; seen[it.k] = 1;
+      if (n) {
+        var b = n.querySelector("b"), was = parseFloat(b.textContent), now = parseFloat(it.v);
+        if (b.textContent !== String(it.v)) { b.textContent = it.v; bump(n, isFinite(was) && isFinite(now) ? (now < was ? "down" : now > was ? "up" : "") : ""); }
+        var u = n.querySelector(".bar u"); if (u) u.style.width = it.p + "%";
+        if (it.n != null) [].forEach.call(n.querySelectorAll(".pips i"), function (p, i) { p.classList.toggle("on", it.n > i); });
+      } else { var t = document.createElement("div"); t.innerHTML = html(it); n = t.firstChild; n.classList.add("in"); box.appendChild(n); }
+    });
+    Object.keys(old).forEach(function (k) { if (!seen[k]) { old[k].classList.add("out"); setTimeout(function () { old[k].parentNode && old[k].parentNode.removeChild(old[k]); }, 320); } });
+  }
+  function syncLog(box, log, nl) {
+    for (var i = Math.min(nl, log.length) - 1; i >= 0; i--) { var p = document.createElement("p"); p.textContent = log[i]; p.className = "new"; box.insertBefore(p, box.firstChild); }
+    while (box.children.length > 4) box.removeChild(box.lastChild);
+  }
+  /** The scene types itself out, like a terminal. A click on the text finishes it at once. */
+  function typeText(el, ps, done) {
+    clearTimeout(el._t); el.innerHTML = ps.map(function (p) { return "<p></p>"; }).join("");
+    var kids = el.children, total = ps.join("").length, per = Math.max(1, Math.ceil(total / 80)), pi = 0, ci = 0, ended = false;
+    function end() { if (ended) return; ended = true; clearTimeout(el._t); ps.forEach(function (p, i) { kids[i].textContent = p; kids[i].classList.remove("cur"); }); el.classList.remove("typing"); el._finish = null; done && done(); }
+    if (calm() || !total) { end(); return; }
+    el.classList.add("typing"); el._finish = end;
+    (function tick() {
+      if (pi >= ps.length) return end();
+      ci = Math.min(ps[pi].length, ci + per); kids[pi].textContent = ps[pi].slice(0, ci); kids[pi].classList.add("cur");
+      if (ci >= ps[pi].length) { kids[pi].classList.remove("cur"); pi++; ci = 0; }
+      el._t = setTimeout(tick, 16);
+    })();
+  }
+  function qLabel(card) { var q = card.querySelector(".tw-dgq"); q.textContent = card._q.length ? "queued · " + card._q.map(function (it) { var t = it.text; return "▸ " + (t.length > 22 ? t.slice(0, 21) + "…" : t); }).join("   ") : ""; q.classList.toggle("on", card._q.length > 0); }
+  function ready(card) {   // the scene has finished typing: the options are live and anything queued runs now
+    card._busy = false; card.querySelector(".tw-dgopts").classList.remove("wait"); drain(card);
+  }
+  function drain(card) {
+    if (card._busy || !card._q.length) { qLabel(card); return; }
+    var t = card._q.shift(); qLabel(card); perform(card, t);
+  }
+  /** A click or a typed line. If the scene is still typing, or the game is mid-turn, it waits its turn in a queue. */
+  function enqueue(card, text, btn) {
+    var it = { text: text, click: !!btn };   // a click belongs to the scene it was made in; typed words are good in any scene
+    if (card._busy) { card._q.push(it); if (btn) btn.classList.add("queued"); qLabel(card); } else perform(card, it);
+  }
+  function perform(card, it, tries) {
+    var d = { card: card }; window.dispatchEvent(new CustomEvent("nano:gamectx", { detail: d }));
+    if (!d.ok) { if ((tries || 0) < 10) { card._busy = true; setTimeout(function () { card._busy = false; perform(card, it, (tries || 0) + 1); }, 250); } else drain(card); return; }
+    var s = JSON.parse(JSON.stringify(d.view.state));
+    if (it.click && !choices(s).some(function (c) { return c.label === it.text && !c.off; })) { drain(card); return; }   // that choice is gone: the moment has passed
+    var r = step(s, it.text), v = scene(s, r.lines, d.view.log);
+    d.commit(v); apply(card, v);
+  }
+  function apply(card, v) {
+    var q = function (s) { return card.querySelector(s); };
+    card.dataset.live = "1"; card.classList.toggle("over", !!v.over);
+    var t = q(".tw-dgh .t"); if (t.textContent !== v.title) { t.textContent = v.title; t.classList.remove("flip"); void t.offsetWidth; t.classList.add("flip"); }
+    sync(q(".tw-dgstats"), v.stats, stHTML, ".tw-dgst"); sync(q(".tw-dginv"), v.inv, itHTML, ".tw-dgit"); syncLog(q(".tw-dglog"), v.log, v.nl);
+    var box = q(".tw-dgopts"); box.innerHTML = v.choices.map(optHTML).join("");
+    var f = q(".tw-dgform"); f.hidden = !v.say; f.elements.say.placeholder = v.say || ""; f.elements.say.value = "";
+    var ps = paras(v.text), same = ps.join("\n\n") === card._text; card._text = ps.join("\n\n");
+    if (same) { ready(card); return; }
+    card._busy = true; box.classList.add("wait"); typeText(q(".tw-dgtext"), ps, function () { ready(card); });
+  }
+  function init(card) {
+    card.dataset.ready = "1"; card._q = []; card._busy = false;
+    var tx = card.querySelector(".tw-dgtext"), ps = [].map.call(tx.children, function (p) { return p.textContent; }); card._text = ps.join("\n\n");
+    if (card.closest(".g-calls:not(.still)") && !calm()) { card._busy = true; card.dataset.live = "1"; card.querySelector(".tw-dgopts").classList.add("wait"); typeText(tx, ps, function () { ready(card); }); }
+  }
+
   document.addEventListener("click", function (e) {
+    var tx = e.target.closest && e.target.closest(".tw-dgtext.typing"); if (tx && tx._finish) { tx._finish(); return; }
     var b = e.target.closest && e.target.closest(".tw-dgo"); if (!b || b.disabled) return;
-    var card = b.closest(".tw-dg"); if (!card || card.classList.contains("done")) return;
-    if (say(card, "▸ " + b.dataset.dg)) { card.classList.add("done"); b.classList.add("picked"); }
+    var card = b.closest(".tw-dg"); if (!card || card.classList.contains("done") || !card._q) return;
+    enqueue(card, b.dataset.dg, b);
   });
   document.addEventListener("submit", function (e) {
     var f = e.target.closest && e.target.closest(".tw-dgform"); if (!f) return; e.preventDefault();
-    var v = f.elements.say.value.trim(), card = f.closest(".tw-dg"); if (!v || card.classList.contains("done")) return;
-    if (say(card, "▸ " + v)) card.classList.add("done");
+    var v = f.elements.say.value.trim(), card = f.closest(".tw-dg"); if (!v || !card || card.classList.contains("done") || !card._q) return;
+    f.elements.say.value = ""; enqueue(card, v, null);
   });
-  // Only the newest card of the game takes answers; older ones (and cards from a saved chat) rest.
+  // New cards get set up as they appear; only the newest card of a game takes answers, older ones (and other games) rest.
   var raf = 0;
   function settle() { raf = 0; var all = document.querySelectorAll(".tw-dg"); for (var i = 0; i < all.length - 1; i++) all[i].classList.add("done"); }
-  new MutationObserver(function () { if (!raf) raf = requestAnimationFrame(settle); }).observe(document.body, { childList: true, subtree: true });
+  new MutationObserver(function () {
+    [].forEach.call(document.querySelectorAll(".tw-dg:not([data-ready])"), init);
+    if (!raf) raf = requestAnimationFrame(settle);
+  }).observe(document.body, { childList: true, subtree: true });
 
-  /* ---------- routing: when the chat should call the game ---------- */
-  T.heuristics.push(function (t, l, names, add, out, o) {
+  /* ---------- routing: when the chat should start the game ---------- */
+  T.heuristics.push(function (t, l, names, add, out) {
     if (names.indexOf("dungeon") < 0) return;
-    var st = o && o.chat ? load(o.chat) : null;
-    if (st && /^\s*▸/.test(t)) { out.length = 0; add("dungeon", { action: "play", input: t.replace(/^\s*▸\s*/, "") }); return; }
-    var start = /\b(play|start|begin|launch|run|restart|new|let'?s (play|do))\b[^.?!]{0,40}\b(dark room|dungeon|text[- ]?(based )?(adventure|game)|adventure game|rpg)\b|\b(dark room|dungeon) (game|adventure)\b|\blet'?s play( a game)?\b/i.test(t);
-    if (start) { out.length = 0; add("dungeon", { action: "new" }); return; }
-    if (st && /^(continue|resume)( the| my)?( game| adventure)?[.!]?$/i.test(t.trim())) { out.length = 0; add("dungeon", { action: "look" }); }
+    var start = /\b(play|start|begin|launch|run|restart|new|let'?s (play|do))\b[^.?!]{0,40}\b(dark room|dungeon|text[- ]?(based )?(adventure|game)|adventure game|rpg)\b|\b(dark room|dungeon) (game|adventure)\b|\blet'?s play( a game)?\b|^\s*(the )?(dungeon|dark room|text adventure)\s*[.!]?\s*$/i.test(t);
+    if (start) { out.length = 0; add("dungeon", {}); }
   });
 })();

@@ -457,7 +457,7 @@
         call.ms = Math.round(performance.now() - t0); o.onUpdate && o.onUpdate(calls);
         if (call.st === "ask") break;                                   // nothing more can be done until the visitor answers
       }
-      return { calls: calls, aborted: false, direct: o.direct ? T.direct(calls) : "" };
+      return { calls: calls, aborted: false, direct: o.direct ? T.direct(calls) : "", silent: calls.length > 0 && calls.every(function (c) { return c.st === "ok" && (T.byName(c.name) || {}).silent; }) };   // a tool that is its own interface (a game) needs no spoken answer
     } catch (e) {
       if (e && e.name === "AbortError") { calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } }); return { calls: calls, aborted: true }; }
       calls.forEach(function (c) { if (c.st === "run") { c.st = "err"; c.error = "stopped"; } });

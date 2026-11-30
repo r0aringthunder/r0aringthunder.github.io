@@ -248,8 +248,8 @@
     ui.log.appendChild(e);
   }
   function msgNode(m, idx) {
-    var d = el("div", "g-msg " + (m.role === "user" ? "user" : "ai") + (m.kind === "context" ? " ctx" : "") + (m.error ? " err" : ""));
-    d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
+    var d = el("div", "g-msg " + (m.role === "user" ? "user" : "ai") + (m.kind === "context" ? " ctx" : "") + (m.error ? " err" : "") + (m.game ? " game" : ""));
+    d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : m.game ? "game" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
     fillBody($(".g-body", d), m, true); return d;
   }
   /* ---------- tool calls: the cards shown above an answer ---------- */
@@ -269,6 +269,8 @@
       var status = c.st === "run" ? '<span class="g-call-st run"><i class="g-mini-spin"></i> running</span>' : c.st === "ask" ? '<span class="g-call-st ask"><i class="bi bi-geo-alt"></i> needs a place</span>' : c.st === "ok" ? '<span class="g-call-st ok"><i class="bi bi-check2"></i> ' + esc(briefOf(c)) + "</span>" : '<span class="g-call-st err"><i class="bi bi-x"></i> failed</span>';
       var net = c.host ? '<span class="g-call-net" title="This tool sent a request to ' + esc(c.host) + '"><i class="bi bi-globe2"></i> ' + esc(c.host) + "</span>" : "";
       var widget = window.NanoToolUI ? NanoToolUI.widget(c) : "";
+      // A game is not a tool result to inspect: it is the thing itself, drawn bare (no header, no raw data) and updated in place.
+      if (c.name === "dungeon" && c.st === "ok" && widget) return '<div class="g-call g-game" data-st="ok" data-tool="dungeon"><div class="g-widget">' + widget + "</div></div>";
       return '<div class="g-call" data-st="' + c.st + '" data-tool="' + esc(c.name) + '"><div class="g-call-h"><i class="bi bi-' + esc(c.icon || "tools") + '"></i><b>' + esc(c.name) + "</b><code>" + esc(line) + "</code>" + net + status + "</div>" +
         (widget ? '<div class="g-widget">' + widget + "</div>" : "") +
         (c.st === "run" ? "" : '<details class="g-raw"><summary>raw data</summary><div class="g-call-body"><div><small>arguments</small><pre>' + esc(JSON.stringify(c.args || {}, null, 2)) + "</pre></div><div><small>" + (c.st === "err" ? "error" : "result") + "</small><pre>" + esc(c.st === "err" ? (c.error || "") : prettyResult(c)) + "</pre></div></div></details>") + "</div>";
@@ -304,6 +306,11 @@
         (m.files || []).map(function (f) { return '<span class="g-chip"><i class="bi bi-file-earmark-text"></i> ' + esc(f.name) + "<small>" + (window.NanoMedia ? NanoMedia.bytes(f.size) : "") + "</small></span>"; }).join("");
       body.innerHTML = (media ? '<div class="g-media">' + media + "</div>" : "") + "<p>" + (m.kind === "context" ? '<span class="g-ctx-tag">added to context</span> ' : "") + esc(m.text).replace(/\n/g, "<br>") + "</p>";
       hydrate(body); return;
+    }
+    if (m.game && m.tools && m.tools.length) {   // a game turn has no model answer and no footer; the card that already exists is kept as it is
+      var gx = $(".g-calls", body);
+      if (gx && gx.dataset.sig === sigOfCalls(m.tools)) { $$(":scope > :not(.g-calls)", body).forEach(function (n) { n.remove(); }); return; }
+      body.innerHTML = callsHtml(m.tools, !final); return;
     }
     var calls = m.tools && m.tools.length ? callsHtml(m.tools, !final) : "", ans = m.json ? Md.code("json", m.json) : Md.render(m.text || ""), html = calls + ans;
     if (!final) {
@@ -441,7 +448,7 @@
 
       // Tools: a short router session decides whether any tool would help, we run them here, and the chat session
       // (below) then answers with the results in front of it. See js/nano-tools.js.
-      var calls = [], skipModel = false, toolNote = "", directText = "";
+      var calls = [], skipModel = false, toolNote = "", directText = "", gameOnly = false;
       if (toolsOn(chat) || (window.NanoTools && chat.settings.tools && chat.settings.tools.on && NanoTools.isMeta(text))) {
         abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span><span class="g-status">Checking whether a tool would help…</span>';
         var routed = await NanoTools.route({
@@ -449,7 +456,7 @@
           create: function (system) { return createRetry(Object.assign(baseOpts(chat), { expectedInputs: inputTypes(chat, false), initialPrompts: [{ role: "system", content: system }], signal: S.ctl.signal })); },
           onUpdate: function (cs) { calls = cs; fillBody(abody, { role: "assistant", text: "", tools: cs }, false); toBottom(); }   // cards add height: keep following them (unless the reader scrolled away)
         });
-        calls = routed.calls; skipModel = routed.aborted; directText = routed.direct || ""; if (routed.failed) toast("Tools were skipped: " + routed.failed);
+        calls = routed.calls; skipModel = routed.aborted; directText = routed.direct || ""; gameOnly = !!routed.silent; if (routed.failed) toast("Tools were skipped: " + routed.failed);
         toolNote = NanoTools.format(calls); um.tools = persistCalls(calls);
         if (!calls.length) abody.innerHTML = '<span class="g-typing"><i></i><i></i><i></i></span>'; else abody.insertAdjacentHTML("beforeend", '<span class="g-typing"><i></i><i></i><i></i></span>');   // the answer is still on its way
         toBottom();
@@ -468,6 +475,7 @@
       }
       try {
         if (skipModel) stopped = true;
+        else if (gameOnly) acc = "";   // a game turn is the card itself: no model reply, no commentary
         else if (directText) acc = directText;
         else if (st.stream) {
           var stream = session.promptStreaming(payload, po);
@@ -497,8 +505,9 @@
       if (cons && !errMsg) { am.constraint = cons.responseConstraint instanceof RegExp ? "regex" : "schema"; try { am.json = JSON.stringify(JSON.parse(acc), null, 2); } catch (e) {} }
       if (stopped && !full) am.text = "";
       if (calls.length) am.tools = persistCalls(calls);
-      if (am.text || errMsg) chat.messages.push(am);
-      abody.innerHTML = ""; if (am.text) { fillBody(abody, am, true); abody.parentNode.dataset.i = chat.messages.indexOf(am); if (errMsg) abody.parentNode.classList.add("err"); } else abody.parentNode.remove();
+      if (gameOnly && !errMsg && !stopped && am.tools && am.tools.length) am.game = true;
+      if (am.text || errMsg || am.game) chat.messages.push(am);
+      if (!am.game) abody.innerHTML = ""; if (am.text || am.game) { fillBody(abody, am, true); if (am.game) abody.parentNode.classList.add("game", "ai"); $(".g-av", abody.parentNode).textContent = am.game ? "game" : $(".g-av", abody.parentNode).textContent; abody.parentNode.dataset.i = chat.messages.indexOf(am); if (errMsg) abody.parentNode.classList.add("err"); } else abody.parentNode.remove();
       syncUsage(chat, session); save(chat); drawMeters(); toBottom();
       if (calls.length) {
         // This session still holds the full tool-results block in the turn it just answered, and a small model imitates what it
@@ -966,11 +975,10 @@
       catch (err) { b.disabled = false; note.textContent = err.message + (err.reason === "denied" ? " Allow location for this site in the address bar, or type a place instead." : " Type a place instead."); }
     });
     // A game card (js/nano-dungeon.js) hands us the choice or the typed line; it goes into the chat as the visitor's next message.
-    window.addEventListener("nano:say", function (e) {
-      var d = e.detail; if (!d || !d.text) return; if (S.busy) { toast("Wait for the current reply to finish."); return; }
-      var card = d.card && d.card.closest(".g-call"), msg = d.card && d.card.closest(".g-msg"), m = msg && S.chat.messages[+msg.dataset.i], j = msg ? $$(".g-call", msg).indexOf(card) : -1;
-      if (m && m.tools && m.tools[j]) { m.tools[j].answered = true; save(); }
-      d.ok = true; send(d.text);
+    window.addEventListener("nano:gamectx", function (e) {
+      var d = e.detail, card = d && d.card && d.card.closest(".g-call"), msg = card && card.closest(".g-msg"), m = msg && msg.dataset.i != null && S.chat && S.chat.messages[+msg.dataset.i], j = m && m.tools ? $$(".g-call", msg).indexOf(card) : -1, t = m && m.tools && m.tools[j];
+      if (!t || t.name !== "dungeon" || !t.view) return;
+      d.view = t.view; d.commit = function (v) { t.view = v; save(); }; d.ok = true;
     });
     // A thumbnail link from the portfolio feed expires after a few hours: fall back to the photo's permanent address.
     ui.log.addEventListener("error", function (e) { var i = e.target; if (i && i.tagName === "IMG" && i.dataset.fb && i.src !== i.dataset.fb) i.src = i.dataset.fb; }, true);
