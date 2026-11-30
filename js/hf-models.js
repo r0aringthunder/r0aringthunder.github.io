@@ -41,7 +41,7 @@
   };
   /** Which runtime a model should use here: WebGPU when the browser has it (and fp16 for the q4f16 weights), else WASM on the CPU. */
   M.plan = function (model, prefDevice) {
-    var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false;
+    var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false && !d.mobile;   // phones: WebGPU drivers run out of memory and kill the tab, so the CPU is the default there (pick WebGPU yourself to override)
     var cfg = gpu ? model.webgpu : model.wasm; return { device: gpu ? "webgpu" : "wasm", dtype: cfg.dtype, bytes: cfg.bytes };
   };
   M.recommend = function () {

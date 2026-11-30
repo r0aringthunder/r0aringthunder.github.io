@@ -696,7 +696,7 @@
     var box = $("#s-engine"); if (!box || !HFM || !eng) return; await HFM.detect();
     var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device;
     var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '">' + m[1] + "</button>"; }).join("");
-    var h = '<h3 class="g-ch">Engine</h3><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" +
+    var h = '<h3 class="g-ch">Engine</h3><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" + (eng.crashNote ? '<p class="g-set-d g-warnnote"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
       '<p class="g-set-d">' + (info.engine === "chrome" ? "Using <b>Chrome’s built-in Gemini Nano</b>." : info.engine === "hf" ? "Using <b>" + esc(info.model) + "</b> in this browser (" + (info.device === "webgpu" ? "WebGPU" : "CPU") + "). " : "No engine available.") +
       ' Auto uses Chrome’s model when this browser has one, otherwise the in-browser models below — which also work on phones and other browsers.</p>' +
       '<div class="g-dev"><span class="' + (d.webgpu ? "ok" : "warn") + '"><i class="bi bi-gpu-card"></i> ' + (d.webgpu ? "WebGPU" : "no WebGPU — CPU") + "</span><span><i class=\"bi bi-" + (d.mobile ? "phone" : "laptop") + '"></i> ' + (d.mobile ? "mobile" : "desktop") + "</span>" + (d.memoryGB ? "<span><i class=\"bi bi-memory\"></i> ≥" + d.memoryGB + " GB RAM</span>" : "") + "</div>";

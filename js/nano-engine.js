@@ -88,12 +88,25 @@
     var cached = await HF.isCached(id);
     if (!cached) log("huggingface.co", "downloading " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") — saved in your browser");
     W.loading++; emit("loading", { kind: kind, model: model, cached: cached });
+    try { localStorage.setItem(GUARD, JSON.stringify({ kind: kind, id: id, device: plan.device })); } catch (e) {}   // still here on the next visit = the tab died while loading
     try {
       await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype }, function (m) { if (m.type === "progress") { if (progress) progress(m.loaded || 0); emit("progress", { kind: kind, model: model, loaded: m.loaded || 0, bytes: m.bytes, total: m.total }); } }, null, signal);
       W.loaded[kind] = key; if (!cached) { HF.persist(); emit("cached", { model: model }); }
-    } finally { W.loading = Math.max(0, W.loading - 1); }
+    } finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} }
     return { model: model, plan: plan };
   };
+  /* Crash guard: if the last model load killed the tab (out of memory), step down automatically — CPU first, then the smallest model. */
+  var GUARD = "gnano:hf-loading";
+  E.crashNote = "";
+  (function () {
+    var g; try { g = JSON.parse(localStorage.getItem(GUARD) || "null"); localStorage.removeItem(GUARD); } catch (e) { g = null; }
+    if (!g) return;
+    var c = pref("hf", {}) || {}, m = HF.byId(g.id);
+    if (g.device === "webgpu") { c.device = "wasm"; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " crashed this browser, so it now runs on the CPU instead."; }
+    else if (g.kind === "llm" && g.id !== "onnx-community/SmolLM2-135M-Instruct-ONNX") { c.llm = "onnx-community/SmolLM2-135M-Instruct-ONNX"; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " ran out of memory, so the smallest model is selected."; }
+    else { c[g.kind] = null; E.crashNote = "The last attempt to load " + (m ? m.name : "a model") + " ran out of memory, so it is turned off."; }
+    setPref("hf", c);
+  })();
   /** Asks before fetching a model mid-chat (voice or vision). The page may replace E.consent with something nicer. */
   E.consent = function (model, plan) { return Promise.resolve(window.confirm("Download " + model.name + " (" + HF.fmtBytes(plan.bytes) + ") from huggingface.co?\n\nIt is saved in this browser, so it only happens once, and it runs on your device.")); };
   async function ensureWithConsent(kind, signal) {

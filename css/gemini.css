@@ -240,3 +240,4 @@ html.embed .g-mobile-only, html.embed .g-ph { display: grid; }
 .g-mprog { height: 5px; border-radius: 5px; background: var(--line); margin-top: 8px; overflow: hidden; } .g-mprog i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s; }
 .g-mact { display: grid; justify-items: end; gap: 6px; font: 11.5px var(--mono); } .g-mact .ok { color: var(--ok); display: inline-flex; gap: 5px; align-items: center; }
 .g-addrow { display: flex; gap: 6px; } .g-addrow input { flex: 1; min-width: 0; }
+.g-warnnote{color:#e0a020}
