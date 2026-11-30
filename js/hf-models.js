@@ -16,14 +16,14 @@
     // llm = chat · vlm = looks at images · asr = speech to text.  `tags` feed the filters; `wasm: null` means the model has no CPU build (GPU only).
     { id: "onnx-community/gemma-3-270m-it-ONNX", kind: "llm", name: "Gemma 3 270M", family: "Gemma", blurb: "Google’s tiniest model. Fast, for simple tasks.", tags: [], mobile: true, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 273 * MB }, wasm: { dtype: "q8", bytes: 545 * MB } },
     { id: "onnx-community/SmolLM2-135M-Instruct-ONNX", kind: "llm", name: "SmolLM2 135M", family: "SmolLM", blurb: "Smallest and fastest. Short, simple answers.", tags: [], mobile: true, ctx: 2048, webgpu: { dtype: "q4f16", bytes: 117 * MB }, wasm: { dtype: "q8", bytes: 136 * MB } },
-    { id: "onnx-community/LFM2-350M-ONNX", kind: "llm", name: "LFM2 350M", family: "LFM", blurb: "Liquid AI’s tiny, very fast model.", tags: [], mobile: true, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 255 * MB }, wasm: { dtype: "q8", bytes: 510 * MB } },
+    { id: "onnx-community/LFM2-350M-ONNX", kind: "llm", name: "LFM2 350M", family: "LFM", blurb: "Liquid AI’s tiny, very fast model. GPU only.", tags: [], mobile: true, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 255 * MB }, wasm: null },
     { id: "onnx-community/SmolLM2-360M-Instruct-ONNX", kind: "llm", name: "SmolLM2 360M", family: "SmolLM", blurb: "Best balance for phones. Decent everyday answers.", tags: [], mobile: true, ctx: 4096, recommendMobile: true, webgpu: { dtype: "q4f16", bytes: 272 * MB }, wasm: { dtype: "q8", bytes: 363 * MB } },
     { id: "onnx-community/Qwen3-0.6B-ONNX", kind: "llm", name: "Qwen3 0.6B", family: "Qwen", blurb: "Alibaba’s smallest Qwen3. Quick, multilingual.", tags: ["multilingual"], mobile: true, ctx: 4096, noThink: true, webgpu: { dtype: "q4f16", bytes: 570 * MB }, wasm: { dtype: "q8", bytes: 618 * MB } },
     { id: "onnx-community/Qwen2.5-0.5B-Instruct", kind: "llm", name: "Qwen2.5 0.5B", family: "Qwen", blurb: "Stronger reasoning and instruction following. Multilingual.", tags: ["multilingual"], mobile: false, ctx: 4096, recommendDesktop: true, webgpu: { dtype: "q4f16", bytes: 483 * MB }, wasm: { dtype: "q8", bytes: 512 * MB } },
     { id: "onnx-community/Qwen2.5-Coder-0.5B-Instruct", kind: "llm", name: "Qwen2.5 Coder 0.5B", family: "Qwen", blurb: "Tiny coding assistant.", tags: ["code"], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 555 * MB }, wasm: { dtype: "q8", bytes: 639 * MB } },
-    { id: "onnx-community/LFM2-700M-ONNX", kind: "llm", name: "LFM2 700M", family: "LFM", blurb: "Liquid AI’s fast, memory-light model.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 496 * MB }, wasm: { dtype: "q8", bytes: 992 * MB } },
+    { id: "onnx-community/LFM2-700M-ONNX", kind: "llm", name: "LFM2 700M", family: "LFM", blurb: "Liquid AI’s fast, memory-light model. GPU only.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 496 * MB }, wasm: null },
     { id: "onnx-community/gemma-3-1b-it-ONNX", kind: "llm", name: "Gemma 3 1B", family: "Gemma", blurb: "Google’s small model. Higher quality, bigger download.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 764 * MB }, wasm: { dtype: "q8", bytes: 1526 * MB } },
-    { id: "onnx-community/LFM2-1.2B-ONNX", kind: "llm", name: "LFM2 1.2B", family: "LFM", blurb: "Liquid AI’s best small model. Fast for its quality.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 760 * MB }, wasm: { dtype: "q8", bytes: 1521 * MB } },
+    { id: "onnx-community/LFM2-1.2B-ONNX", kind: "llm", name: "LFM2 1.2B", family: "LFM", blurb: "Liquid AI’s best small model. GPU only.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 760 * MB }, wasm: null },
     { id: "onnx-community/Llama-3.2-1B-Instruct-ONNX", kind: "llm", name: "Llama 3.2 1B", family: "Llama", blurb: "Meta’s small model. Good general chat on a desktop GPU.", tags: [], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 1090 * MB }, wasm: { dtype: "q8", bytes: 1237 * MB } },
     { id: "onnx-community/Qwen2.5-1.5B-Instruct", kind: "llm", name: "Qwen2.5 1.5B", family: "Qwen", blurb: "Strong instruction following for its size. Multilingual.", tags: ["multilingual"], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 1222 * MB }, wasm: { dtype: "q8", bytes: 1579 * MB } },
     { id: "onnx-community/Qwen2.5-Coder-1.5B-Instruct", kind: "llm", name: "Qwen2.5 Coder 1.5B", family: "Qwen", blurb: "Writes and explains code. A good size for a laptop.", tags: ["code"], mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 1344 * MB }, wasm: { dtype: "q8", bytes: 1795 * MB } },
@@ -41,15 +41,28 @@
   M.addCustom = function (ids) {
     (ids || []).forEach(function (id) { if (!M.byId(id)) M.catalog.push({ id: id, kind: "llm", name: id.split("/").pop(), blurb: "Added by you.", mobile: false, ctx: 4096, custom: true, webgpu: { dtype: "q4f16", bytes: 0 }, wasm: { dtype: "q8", bytes: 0 } }); });
   };
+  /** Who makes a model family, for grouping the list. */
+  var MAKERS = { Llama: "Meta", Gemma: "Google", Qwen: "Alibaba", Phi: "Microsoft", Mistral: "Mistral AI", SmolLM: "Hugging Face", DeepSeek: "DeepSeek", LFM: "Liquid AI", Hermes: "Nous Research", OLMo: "Ai2", StableLM: "Stability AI", MiniCPM: "OpenBMB", Gemini: "Google" };
+  M.makerOf = function (family) { return MAKERS[family] || "Other"; };
+  M.MAKER_ORDER = ["Meta", "Google", "Alibaba", "Microsoft", "Mistral AI", "Hugging Face", "DeepSeek", "Liquid AI", "Nous Research", "Ai2", "Stability AI", "OpenBMB", "Other"];
   M.removeCustom = function (id) { M.catalog = M.catalog.filter(function (m) { return !(m.custom && m.id === id); }); };
   /* ---------- one list of models, whichever runtime can run them ----------
      The same model is often available twice (Llama 3.2 1B as a WebLLM build and as an ONNX build for Transformers.js). People choose a model, not a
      runtime, so the two catalogs are merged by model: { key, name, family, blurb, tags, hf, wl, ... } where `hf` / `wl` are the runtime-specific entries. */
+  /** Removes every downloaded model and its bookkeeping from this browser. Resolves with how many cached files were deleted. */
+  M.clearAll = async function () {
+    var n = 0;
+    if (window.caches) {
+      try { var names = await caches.keys(); for (var i = 0; i < names.length; i++) { if (names[i] === M.CACHE || names[i].indexOf("webllm/") === 0) { try { n += (await (await caches.open(names[i])).keys()).length; } catch (e) {} await caches.delete(names[i]); } } } catch (e) {}
+    }
+    try { [REC, WL.REC, "gnano:wl-partial", "gnano:hf-loading", "gnano:wl-loading"].forEach(function (k) { localStorage.removeItem(k); }); } catch (e) {}
+    return n;
+  };
   M.keyOf = function (id) { return String(id).split("/").pop().toLowerCase().split(/[^a-z0-9.]+/).filter(function (t) { return t && ["instruct", "it", "onnx", "mlc", "chat", "web"].indexOf(t) < 0; }).join(""); };
   M.entries = function () {
     var map = Object.create(null), list = [];
     function get(k) { if (!map[k]) { map[k] = { key: k, tags: [], hf: null, wl: null, custom: false, recM: false, recD: false }; list.push(map[k]); } return map[k]; }
-    function fill(e, m) { e.name = e.name || m.name; e.family = e.family || m.family || ""; e.blurb = e.blurb || m.blurb; (m.tags || []).forEach(function (t) { if (e.tags.indexOf(t) < 0) e.tags.push(t); }); e.custom = e.custom || !!m.custom; e.recM = e.recM || !!m.recommendMobile; e.recD = e.recD || !!m.recommendDesktop; }
+    function fill(e, m) { e.name = e.name || m.name; e.family = e.family || m.family || ""; e.blurb = e.blurb || m.blurb; (m.tags || []).forEach(function (t) { if (e.tags.indexOf(t) < 0) e.tags.push(t); }); e.custom = e.custom || !!m.custom; e.maker = e.maker || M.makerOf(e.family); e.recM = e.recM || !!m.recommendMobile; e.recD = e.recD || !!m.recommendDesktop; }
     M.ofKind("llm").forEach(function (m) { var e = get(m.custom ? "custom:" + m.id : M.keyOf(m.id)); e.hf = m; fill(e, m); });
     M.wlCatalog.forEach(function (m) { var e = get(M.keyOf(m.id)); e.wl = m; fill(e, m); });
     return list;
@@ -58,6 +71,7 @@
   M.ofKind = function (k) { return M.catalog.filter(function (m) { return m.kind === k; }); };
 
   /* ---------- what this device can do ---------- */
+  M.cpuBad = [];   // models that failed on the CPU with a missing-operator error (kept in the prefs, set by the engine): from then on they count as GPU-only
   M.device = { webgpu: false, mobile: false, memoryGB: null, checked: false };
   M.detect = async function () {
     if (M.device.checked) return M.device;
@@ -76,9 +90,10 @@
   };
   /** How much model a device can safely hold. Phones and low-memory machines get a small budget so a tab is never killed mid-load.
       Returns { level: "ok" | "warn" | "block", why }. The budget counts the weights; the runtime needs roughly the same again. */
-  M.budget = function () { var d = M.device, g = d.memoryGB; return d.mobile ? (g && g <= 2 ? 150e6 : 300e6) : g && g <= 4 ? 600e6 : 1.2e9; };
+  M.budget = function () { var d = M.device, g = d.memoryGB; return d.mobile ? (g && g <= 2 ? 150e6 : 300e6) : !g ? 1.2e9 : g <= 4 ? 600e6 : g < 16 ? 1.2e9 : 2.4e9; };
   M.fit = function (model, plan) {
     var b = M.budget(), d = M.device, n = plan.bytes;
+    if (plan.device === "wasm" && M.cpuBad.indexOf(model.id) > -1) return { level: "block", why: "Can’t run on the CPU — this model needs a graphics card (WebGPU)." };
     if (plan.noCpu) return { level: "block", why: "Needs a GPU (WebGPU), and this model has no CPU version." };
     if (model.custom) return d.mobile ? { level: "block", why: "Custom models can’t be size-checked, so they’re off on phones." } : { level: "warn", why: "Size unknown — large models can run out of memory." };
     if (n > b) return { level: "block", why: d.mobile ? "Too large for a phone — it could crash this tab." : "Needs more memory than this device is likely to have free." };
@@ -185,7 +200,7 @@
     { id: "Qwen2.5-Coder-7B-Instruct", name: "Qwen2.5 Coder 7B", family: "Qwen", blurb: "The best coder here. Needs a strong GPU.", tags: ["code"], ctx: 4096, bytes: 4296 * MB, f16: "Qwen2.5-Coder-7B-Instruct-q4f16_1-MLC", f32: "Qwen2.5-Coder-7B-Instruct-q4f32_1-MLC", vram16: 5107, vram32: 5900 },
     { id: "Qwen2.5-Math-1.5B-Instruct", name: "Qwen2.5 Math 1.5B", family: "Qwen", blurb: "Built for maths problems and step-by-step working.", tags: ["math"], ctx: 4096, bytes: 880 * MB, f16: "Qwen2.5-Math-1.5B-Instruct-q4f16_1-MLC", f32: "Qwen2.5-Math-1.5B-Instruct-q4f32_1-MLC", vram16: 1630, vram32: 1889 },
     { id: "stablelm-2-zephyr-1_6b", name: "StableLM 2 Zephyr 1.6B", family: "StableLM", blurb: "A chatty small model from Stability AI.", tags: [], ctx: 4096, bytes: 933 * MB, f16: "stablelm-2-zephyr-1_6b-q4f16_1-MLC", f32: "stablelm-2-zephyr-1_6b-q4f32_1-MLC", vram16: 2088, vram32: 2999 },
-    { id: "TinyLlama-1.1B-Chat-v1.0", name: "TinyLlama 1.1B", family: "Llama", blurb: "Very small and fast. Short context.", tags: [], ctx: 2048, bytes: 621 * MB, f16: "TinyLlama-1.1B-Chat-v1.0-q4f16_1-MLC", f32: "TinyLlama-1.1B-Chat-v1.0-q4f32_1-MLC", vram16: 697, vram32: 840 },
+    { id: "TinyLlama-1.1B-Chat-v1.0", name: "TinyLlama 1.1B", family: "TinyLlama", blurb: "Very small and fast. Short context.", tags: [], ctx: 2048, bytes: 621 * MB, f16: "TinyLlama-1.1B-Chat-v1.0-q4f16_1-MLC", f32: "TinyLlama-1.1B-Chat-v1.0-q4f32_1-MLC", vram16: 697, vram32: 840 },
     { id: "Ministral-3-3B-Reasoning-2512", name: "Ministral 3 3B Reasoning", family: "Mistral", blurb: "Mistral’s small model that thinks before it answers.", tags: ["reasoning"], ctx: 4096, bytes: 1946 * MB, f16: "Ministral-3-3B-Reasoning-2512-q4f16_1-MLC", f32: "Ministral-3-3B-Reasoning-2512-q4f32_1-MLC", vram16: 2864, vram32: 3532 },
     { id: "Ministral-3-3B-Instruct-2512-BF16", name: "Ministral 3 3B", family: "Mistral", blurb: "Mistral’s small, efficient chat model.", tags: ["multilingual"], ctx: 4096, bytes: 1946 * MB, f16: "Ministral-3-3B-Instruct-2512-BF16-q4f16_1-MLC", f32: "Ministral-3-3B-Instruct-2512-BF16-q4f32_1-MLC", vram16: 2864, vram32: 3532 },
     { id: "MiniCPM5-2B", name: "MiniCPM5 2B", family: "MiniCPM", blurb: "A compact model that punches above its weight.", tags: [], ctx: 4096, bytes: 1426 * MB, f16: "MiniCPM5-2B-q4f16_1-MLC", f32: "MiniCPM5-2B-q4f32_1-MLC", vram16: 1586, vram32: 1941 },

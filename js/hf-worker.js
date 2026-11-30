@@ -4,6 +4,7 @@
    Messages out (same `id`):          progress · token · done · result · ready · error
 
    Operations run one at a time (a queue), except `interrupt`, which stops the generation in progress. */
+import { fetchInto } from "./model-fetch.js";
 import * as TF from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";
 
 TF.env.allowLocalModels = false;
@@ -41,43 +42,19 @@ function progressor(id, floor) {
 /* Downloads the big weight file straight into the browser cache as a stream, so it never sits in memory while downloading
    (the library buffers the whole file, then copies it to cache: about twice the model size at peak). The library then finds it cached. */
 var SUF = { fp32: "", fp16: "_fp16", q8: "_quantized", int8: "_int8", uint8: "_uint8", q4: "_q4", q4f16: "_q4f16", bnb4: "_bnb4" };
-function wait(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
-/** One file into the cache with retries (backoff, a stall watchdog, a pause while offline, a size check). Resolves false if the file doesn't exist (404). */
-async function fetchInto(cache, url, hint, onBytes, note) {
-  for (var attempt = 1; ; attempt++) {
-    var ctl = new AbortController(), stall = 0, got = 0, kick = function () { clearTimeout(stall); stall = setTimeout(function () { ctl.abort(); }, 30000); };
-    try {
-      for (var t0 = Date.now(); self.navigator.onLine === false && Date.now() - t0 < 600000;) { note("Offline — waiting for the connection to come back…"); await wait(1500); }
-      kick(); var res = await fetch(url, { signal: ctl.signal });
-      if (res.status === 404) { clearTimeout(stall); return false; }
-      if (!res.ok) { var e = new Error("HTTP " + res.status); e.status = res.status; e.retryAfter = +res.headers.get("retry-after") || 0; throw e; }
-      var total = +res.headers.get("content-length") || +res.headers.get("x-linked-size") || 0;
-      var counter = new TransformStream({ transform: function (chunk, ctlr) { got += chunk.byteLength; onBytes(chunk.byteLength); kick(); ctlr.enqueue(chunk); } });
-      var headers = new Headers({ "content-type": res.headers.get("content-type") || "application/octet-stream" }); if (total) headers.set("content-length", String(total));
-      await cache.put(url, new Response(res.body.pipeThrough(counter), { status: 200, headers: headers })); clearTimeout(stall);
-      if (total && got !== total) { await cache.delete(url); throw new Error("incomplete download (" + got + " of " + total + " bytes)"); }
-      return true;
-    } catch (err) {
-      clearTimeout(stall); onBytes(-got);
-      if (attempt >= 8 || (err.status >= 400 && err.status < 500 && err.status !== 429 && err.status !== 408)) throw err;
-      note("Connection hiccup — retrying (" + attempt + " of 7)…"); await wait(err.retryAfter ? err.retryAfter * 1000 : Math.min(20000, 1000 * Math.pow(2, attempt - 1)) + Math.random() * 600);
-    }
-  }
-}
-/* Downloads the big weight files straight into the browser cache as a stream, so they never sit in memory while downloading
-   (the library buffers the whole file, then copies it to cache: about twice the model size at peak). The library then finds them cached.
-   Models over ~2 GB keep their weights in separate "_data" files; those are fetched too, each with retries, so one dropped connection doesn't cost the whole download. */
+/* Downloads the weight files straight into the browser cache as a stream, so they never sit in memory while downloading (the library buffers a whole
+   file, then copies it to cache: about twice the model size at peak). Models keep their weights either inside model*.onnx or, when big or exported that
+   way, in separate "_data" files next to it (LFM2, Qwen3 4B, Phi…); both are fetched here, resumably (see model-fetch.js), so a dropped connection
+   continues from the exact byte instead of starting over. The library then finds everything cached. */
 async function prefetch(m, report) {
   if (!self.caches || SUF[m.dtype] === undefined) return;
   var base = "https://huggingface.co/" + m.model + "/resolve/main/onnx/model" + SUF[m.dtype] + ".onnx", cache = await caches.open("transformers-cache");
   var names = [base]; for (var i = 0; i <= 12; i++) names.push(base + "_data" + (i ? "_" + i : ""));
-  var done = 0, total = m.size || 0, note = "", noteFn = function (t) { note = t; report(Math.min(0.97, total ? done / total : 0), done, total, "model", true, t); };
+  var done = 0, total = m.size || 0, noteFn = function (t) { report(Math.min(0.97, total ? Math.max(0, done) / total : 0), Math.max(0, done), total, "model", true, t); };
   for (var k = 0; k < names.length; k++) {
     if (await cache.match(names[k])) continue;
-    var ok;
-    try { ok = await fetchInto(cache, names[k], 0, function (n) { done += n; if (total) report(Math.min(0.97, done / total), done, total, "model", false, ""); }, noteFn); } catch (e) { if (k === 0) throw e; ok = false; }
-    if (k === 0 && !ok) return;   // not there: let the library report it properly
-    if (k > 0 && !ok) break;      // the numbered data files stop at the first missing one
+    var ok = await fetchInto(cache, names[k], 0, function (n) { done += n; if (total) report(Math.min(0.97, Math.max(0, done) / total), Math.max(0, done), total, "model", false, ""); }, noteFn);
+    if (!ok) { if (k === 0) return; break; }   // no such file: for the main one let the library report it; the numbered data files end at the first missing one
   }
 }
 

@@ -759,7 +759,7 @@
     var wlE = info.engine === "webllm", hf = ownModel(info), mid = hf && conf.llm;
     return [
       ["App, icons and fonts", o.app && o.fonts, o.sw ? "not saved yet" : "reload once so it can be saved"],
-      hf ? ["Model files", wlE ? !!o.wlModels[eng.wlConf().model] : !!o.models[mid], "download the model below"] : ["Model", true, "built into Chrome"],
+      hf ? ["Model files", wlE ? !!o.wlModels[eng.wlConf().model] : !!o.models[mid], "download a model first"] : ["Model", true, "built into Chrome"],
       hf ? ["Model runtime", wlE ? o.wlEngine : o.engine, o.sw ? "reload once while online" : "reload once, then start the model online"] : null,
       ["Kept by the browser", o.persisted, "it may clear things when space is low"]
     ].filter(Boolean);
@@ -788,22 +788,24 @@
     toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : o.app && (!hf || (wlE ? o.wlEngine : o.engine)) && kept ? "Saved. This now works with no connection." : o.app && hf && !(wlE ? o.wlEngine : o.engine) ? "App saved. Reload this page once while online to finish the model runtime." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it.");
   }
   /* ---------- the model picker ----------
-     One list of models. Each model can run on more than one runtime (WebLLM, Transformers.js); the app picks the best one for this device and the
-     runtime is only a detail you can open ("Details"). Rows are grouped by how heavy they are, not by the library behind them. */
-  var pick = { q: "", f: "all", open: {}, rt: {}, hub: null, ctx: null };   // search text, filter, expanded rows, runtime chosen per model, Hugging Face results, data for the list
+     A modal with three sections: Models (pick one), Find more (Hugging Face), Storage (what's saved, offline use, delete). On a phone it is a full-screen
+     sheet with the sections as bottom tabs. Models are grouped by who makes them; each can run on more than one runtime (WebLLM, Transformers.js) and the
+     app picks the best one for this device — the runtime is only a detail you can open. */
+  var pick = { tab: "models", q: "", f: "all", open: {}, rt: {}, confirm: null, hub: null, hubq: "", ctx: null, items: {}, wipe: false };
   var FILTERS = [["all", "All"], ["saved", "Saved"], ["fit", "Fits this device"], ["code", "Code"], ["reasoning", "Reasoning"], ["multilingual", "Multilingual"]];
   var TAGNAME = { code: "Code", reasoning: "Reasoning", multilingual: "Multilingual", math: "Maths" };
   var RTNAME = { webllm: "WebLLM", hf: "Transformers.js", chrome: "Chrome" };
-  /** The ways this model can run here, each with its size, fit, and whether it is already on the device. */
+  var TABS = [["models", "grid", "Models", "Choose what runs your chats"], ["find", "search", "Find more", "Search Hugging Face for other models"], ["storage", "hdd", "Storage", "What’s saved on this device"]];
   /** A model that isn't here yet needs room for what's left of it (plus working space). */
   function roomFit(f, bytes, part, c, have) {
     if (have || f.level === "block" || !isFinite(c.free) || !bytes) return f; var need = bytes * (1 - (part || 0)) * 1.08 + 250e6;
     return c.free < need ? { level: "block", why: "Needs about " + HFM.fmtBytes(need) + " of free space; this browser has " + HFM.fmtBytes(Math.max(0, c.free)) + " left." } : f;
   }
+  /** The ways this model can run here, each with its size, fit, and whether it is already on the device. */
   function rtOpts(e, c) {
-    var o = [], w, h, p, f;
-    if (e.wl) { w = e.wl; p = HFM.wlPlan(w); f = HFM.wlFit(w, p); var wh = (c.wlCached[w.id] || 0) > 1e6; f = roomFit(f, w.bytes, c.part[w.id], c, wh); o.push({ rt: "webllm", id: w.id, fit: f, bytes: w.bytes, part: c.part[w.id] || 0, where: "GPU", vram: p.vram, have: wh, run: !!p.modelId && c.info.engine === "webllm" && c.info.id === p.modelId }); }
-    if (e.hf) { h = e.hf; p = HFM.plan(h, c.conf.device); f = HFM.fit(h, p); var hh = (c.cached[h.id] || 0) > 1e6; f = roomFit(f, p.bytes, 0, c, hh); o.push({ rt: "hf", id: h.id, fit: f, bytes: p.bytes, where: p.device === "webgpu" ? "GPU" : "CPU", have: hh, run: c.info.engine === "hf" && c.info.id === h.id }); }
+    var o = [], w, h, p, f, hh, wh;
+    if (e.wl) { w = e.wl; p = HFM.wlPlan(w); f = HFM.wlFit(w, p); wh = (c.wlCached[w.id] || 0) > 1e6; f = roomFit(f, w.bytes, c.part[w.id], c, wh); o.push({ rt: "webllm", id: w.id, fit: f, bytes: w.bytes, part: c.part[w.id] || 0, where: "GPU", vram: p.vram, have: wh, run: !!p.modelId && c.info.engine === "webllm" && c.info.id === p.modelId }); }
+    if (e.hf) { h = e.hf; p = HFM.plan(h, c.conf.device); f = HFM.fit(h, p); hh = (c.cached[h.id] || 0) > 1e6; f = roomFit(f, p.bytes, 0, c, hh); o.push({ rt: "hf", id: h.id, fit: f, bytes: p.bytes, where: p.device === "webgpu" ? "GPU" : "CPU", have: hh, run: c.info.engine === "hf" && c.info.id === h.id }); }
     return o;
   }
   /** Which runtime a tap on "Use" or "Get" means: your choice, else what's running, else what's saved, else the one that fits best (WebLLM first, since it is faster on a GPU). */
@@ -819,14 +821,16 @@
   }
   function chromeItem(c) {
     var ok = typeof window.LanguageModel !== "undefined";
-    return { chrome: true, e: { key: "chrome", name: "Gemini Nano", family: "Gemini", blurb: "Built into Chrome. Nothing to download here — Chrome manages it, and it works offline.", tags: [] }, opts: [], b: { rt: "chrome", fit: { level: ok ? "ok" : "block", why: "Needs desktop Chrome with the Prompt API turned on." } }, run: c.info.engine === "chrome", have: ok, blocked: !ok, size: 0 };
+    return { chrome: true, e: { key: "chrome", name: "Gemini Nano", family: "Gemini", maker: "Google", blurb: "Built into Chrome. Nothing to download here — Chrome manages it, and it works offline.", tags: [] }, opts: [], b: { rt: "chrome", fit: { level: ok ? "ok" : "block", why: "Needs desktop Chrome with the Prompt API turned on." } }, run: c.info.engine === "chrome", have: ok, blocked: !ok, size: 0 };
   }
   function matches(it, q, f) {
     var e = it.e;
-    if (q) { var hay = (e.name + " " + e.family + " " + e.key + " " + e.tags.join(" ") + " " + (e.blurb || "")).toLowerCase(); if (!q.toLowerCase().split(/\s+/).every(function (t) { return hay.indexOf(t) > -1; })) return false; }
+    if (q) { var hay = (e.name + " " + e.family + " " + e.maker + " " + e.key + " " + e.tags.join(" ") + " " + (e.blurb || "")).toLowerCase(); if (!q.toLowerCase().split(/\s+/).every(function (t) { return hay.indexOf(t) > -1; })) return false; }
     if (f === "saved") return it.have || it.run; if (f === "fit") return !it.blocked;
     return f === "all" || e.tags.indexOf(f) > -1;
   }
+  function hue(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360; return h; }
+  function avatar(name) { return '<span class="mm-av" style="--h:' + hue(name) + '" aria-hidden="true">' + esc(name.charAt(0)) + "</span>"; }
   function itemHtml(it, c) {
     var e = it.e, b = it.b, d = c.d, key = esc(e.key), opts = it.opts, open = !!pick.open[e.key], ids = opts.map(function (o) { return o.id; }).join(" ");
     var busy = !!(sheet.dl && opts.some(function (o) { return o.id === sheet.dl.id; })), rec = !it.blocked && (e.recM && d.mobile || e.recD && !d.mobile);
@@ -851,42 +855,28 @@
     return '<div class="g-r' + (it.run ? " on" : "") + (it.blocked ? " block" : "") + '" data-key="' + key + '" data-ids="' + esc(ids) + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(e.name) + "</b>" + (rec ? '<u class="pick">recommended</u>' : "") + (it.have && !it.chrome ? '<u class="ok">saved</u>' : "") + tags + "</div><small>" + esc(why) + '</small><div class="g-r-meta">' + meta + (it.chrome ? "" : '<button type="button" class="g-link" data-act="more" aria-expanded="' + open + '">' + (open ? "Hide details" : "Details") + "</button>") + "</div>" +
       '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + confirm + more + '</div><div class="g-r-act">' + act + "</div></div>";
   }
-  function group(title, hint, items, c) { return items.length ? '<div class="g-tg"><span>' + title + "</span><em>" + hint + "</em></div><div class=\"g-rows\">" + items.map(function (it) { return itemHtml(it, c); }).join("") + "</div>" : ""; }
   /** Redraws only the list (so typing in the search box never loses focus). */
   function drawList() {
-    var host = $("#g-pick"), c = pick.ctx; if (!host || !c) return;
-    var all = HFM.entries().map(function (e) { return itemOf(e, c); }); all.unshift(chromeItem(c));
-    var items = all.filter(function (it) { return matches(it, pick.q, pick.f); }); pick.items = {}; all.forEach(function (it) { pick.items[it.e.key] = it; });
-    var byName = function (a, b) { return a.e.name.localeCompare(b.e.name, undefined, { numeric: true }); }, bySize = function (a, b) { return a.size - b.size || byName(a, b); };
-    var live = items.filter(function (it) { return !it.blocked; }), mine = live.filter(function (it) { return it.have || it.run; }).sort(function (a, b) { return (b.run - a.run) || byName(a, b); }), rest = live.filter(function (it) { return mine.indexOf(it) < 0; });
-    var added = rest.filter(function (it) { return it.e.custom; }), std = rest.filter(function (it) { return !it.e.custom; }), blocked = items.filter(function (it) { return it.blocked; }).sort(bySize);
-    var html = group("On this device", "ready to use", mine, c) + group("Added by you", "size unknown", added.sort(byName), c) +
-      group("Quick", "under 1 GB · fast to get and fast to answer", std.filter(function (it) { return it.size < 1000e6; }).sort(bySize), c) +
-      group("Balanced", "1 – 2.5 GB · good everyday quality", std.filter(function (it) { return it.size >= 1000e6 && it.size < 2500e6; }).sort(bySize), c) +
-      group("Powerful", "2.5 GB and up · best answers, needs a strong device", std.filter(function (it) { return it.size >= 2500e6; }).sort(bySize), c);
-    if (blocked.length) html += '<details class="g-blk" data-k="blk"' + (pick.open.blk ? " open" : "") + "><summary>Can’t run on this device <em>" + blocked.length + '</em></summary><div class="g-rows">' + blocked.map(function (it) { return itemHtml(it, c); }).join("") + "</div></details>";
-    if (!items.length) html = '<p class="g-empty">' + (pick.q ? "No listed models match “" + esc(pick.q) + "”." : "Nothing here yet.") + "</p>";
-    if (pick.q.trim().length > 1) html += hubHtml();
-    host.innerHTML = html;
-  }
-  /** Search Hugging Face's catalogue of browser-ready models for anything not listed. Only sends the search text, and only when asked. */
-  function hubHtml() {
-    var h = pick.hub, q = pick.q.trim(), fresh = h && h.q === q;
-    var top = '<div class="g-hub"><div class="g-tg"><span>Not listed?</span><em>Hugging Face</em></div>';
-    if (!fresh) return top + '<button type="button" class="btn btn-sm g-wide" data-act="hub"><i class="bi bi-search"></i> Search Hugging Face for “' + esc(q) + '”</button><p class="g-set-d">Sends your search text to huggingface.co. Thousands of ONNX models are there; size isn’t checked, so very large ones can run out of memory.</p></div>';
-    if (h.loading) return top + '<p class="g-set-d"><span class="g-mini-spin"></span> Searching…</p></div>';
-    if (h.err) return top + '<p class="g-set-d g-warn">' + esc(h.err) + '</p><button type="button" class="btn btn-sm g-wide" data-act="hub">Try again</button></div>';
-    var have = pick.ctx ? pick.ctx.conf.custom || [] : [], res = h.res.filter(function (r) { return !HFM.byId(r.id) && have.indexOf(r.id) < 0; });
-    return top + (res.length ? '<div class="g-rows">' + res.map(function (r) { return '<div class="g-r" data-hubid="' + esc(r.id) + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(r.id.split("/").pop()) + '</b></div><small>' + esc(r.id.split("/")[0]) + " · " + (r.dl || 0).toLocaleString() + ' downloads</small></div><div class="g-r-act"><button type="button" class="g-pill-btn" data-act="hubadd"><i class="bi bi-plus-lg"></i> Add</button></div></div>'; }).join("") + "</div>" : '<p class="g-set-d">Nothing new found for “' + esc(q) + "”.</p>") + "</div>";
-  }
-  async function hubSearch(q) {
-    pick.hub = { q: q, loading: true }; drawList();
-    try {
-      if (window.NanoTools && NanoTools.log) NanoTools.log("huggingface.co", "searched models for “" + q + "”");
-      var r = await fetch("https://huggingface.co/api/models?filter=onnx&filter=transformers.js&filter=text-generation&sort=downloads&direction=-1&limit=30&search=" + encodeURIComponent(q)); if (!r.ok) throw new Error("Hugging Face answered " + r.status + ".");
-      pick.hub = { q: q, res: (await r.json()).filter(function (x) { return (x.tags || []).indexOf("gguf") < 0; }).map(function (x) { return { id: x.id, dl: x.downloads }; }) };   // browser-ready ONNX repos only
-    } catch (e) { pick.hub = { q: q, err: HFM.isOffline() ? "You’re offline — searching needs a connection." : "Couldn’t reach Hugging Face. " + ((e && e.message) || "") }; }
-    if (pick.q.trim() === q) drawList();
+    var host = $("#mm-list"), c = pick.ctx; if (!host || !c) return;
+    var all = HFM.entries().map(function (e) { return itemOf(e, c); }); all.unshift(chromeItem(c)); pick.items = {}; all.forEach(function (it) { pick.items[it.e.key] = it; });
+    var items = all.filter(function (it) { return matches(it, pick.q, pick.f); }), filtering = !!pick.q.trim() || pick.f !== "all";
+    var by = Object.create(null); items.forEach(function (it) { (by[it.e.maker || "Other"] = by[it.e.maker || "Other"] || []).push(it); });
+    var order = HFM.MAKER_ORDER.filter(function (m) { return by[m]; }).concat(Object.keys(by).filter(function (m) { return HFM.MAKER_ORDER.indexOf(m) < 0; }));
+    var rank = function (it) { return it.run ? 0 : it.have ? 1 : it.blocked ? 3 : 2; };
+    var html = order.map(function (m) {
+      var list = by[m].sort(function (a, b) { return rank(a) - rank(b) || a.size - b.size || a.e.name.localeCompare(b.e.name, undefined, { numeric: true }); }), k = "acc:" + m;
+      var saved = list.filter(function (it) { return it.have && !it.chrome; }).length, inuse = list.some(function (it) { return it.run; }), fam = {}; list.forEach(function (it) { if (it.e.family) fam[it.e.family] = 1; });
+      var open = pick.open[k] !== undefined ? pick.open[k] : (filtering || inuse || saved > 0);
+      return '<details class="mm-acc" data-k="' + esc(k) + '"' + (open ? " open" : "") + "><summary>" + avatar(m) + '<span class="mm-acc-t"><b>' + esc(m === "Other" ? "Other & added by you" : m) + "</b><small>" + Object.keys(fam).slice(0, 4).join(" · ") + "</small></span>" +
+        '<span class="mm-acc-n">' + (inuse ? '<u class="live">in use</u>' : "") + (saved ? '<u class="ok">' + saved + " saved</u>" : "") + "<em>" + list.length + "</em></span></summary><div class=\"g-rows\">" + list.map(function (it) { return itemHtml(it, c); }).join("") + "</div></details>";
+    }).join("");
+    if (!filtering) {   // image & voice helpers
+      var media = HFM.catalog.filter(function (m) { return m.kind === "vlm" || m.kind === "asr"; }), mo = pick.open["acc:media"];
+      html += '<details class="mm-acc" data-k="acc:media"' + (mo ? " open" : "") + "><summary>" + avatar("Add-ons") + '<span class="mm-acc-t"><b>Image &amp; voice add-ons</b><small>Let any chat model read pictures and voice clips</small></span><span class="mm-acc-n"><em>' + media.length + '</em></span></summary><div class="g-rows">' + media.map(function (m) { return rowHtml(m, c.conf, c.cached, c.d); }).join("") + "</div></details>";
+    }
+    if (!items.length) html = '<p class="g-empty">' + (pick.q ? "No listed models match “" + esc(pick.q) + "”." : "No models match this filter.") + "</p>";
+    if (pick.q.trim().length > 1) html += '<button type="button" class="mm-tofind" data-act="tofind"><i class="bi bi-search"></i><span>Search Hugging Face for “' + esc(pick.q.trim()) + '”</span><i class="bi bi-arrow-right"></i></button>';
+    host.innerHTML = html; wireMedia(host);
   }
   /** One tap on "Use" or "Get": pin this model on the runtime that suits the device, fetching it first if it isn't here yet. */
   async function chooseModel(it) {
@@ -896,10 +886,10 @@
     if (o.rt === "webllm") eng.setWlConf({ model: o.id }); else eng.setHfConf({ llm: o.id });
     eng.setPref("engine", o.rt); S.autoDl = true; S.closeOnReady = true; await switchEngine(); renderEngine();
   }
+  async function removeCopy(rt, id) { eng.stopWorker(); eng.stopWL(); await (rt === "webllm" ? HFM.wlRemove(id) : HFM.remove(id)); }
   async function pickAction(btn) {
-    var row = btn.closest(".g-r"), act = btn.dataset.act, it = row && row.dataset.key ? pick.items && pick.items[row.dataset.key] : null, conf = eng.hfConf();
-    if (act === "hub") return hubSearch(pick.q.trim());
-    if (act === "hubadd") { var id = row.dataset.hubid, cs = (conf.custom || []).slice(); if (cs.indexOf(id) < 0) cs.push(id); eng.setHfConf({ custom: cs }); toast(id.split("/").pop() + " added to your list."); return renderEngine(); }
+    var row = btn.closest(".g-r"), act = btn.dataset.act, it = row && row.dataset.key ? pick.items[row.dataset.key] : null, conf = eng.hfConf();
+    if (act === "tofind") { pick.tab = "find"; pick.hubq = pick.q.trim(); renderEngine().then(function () { hubSearch(pick.hubq); }); return; }
     if (!it) return;
     if (act === "more") { pick.confirm = null; pick.open[it.e.key] = !pick.open[it.e.key]; return drawList(); }
     if (act === "rt") { pick.rt[it.e.key] = btn.dataset.rt; return drawList(); }
@@ -907,55 +897,128 @@
     pick.confirm = null;
     if (act === "use" || act === "get") return chooseModel(it);
     if (act === "cancel") { if (S.createCtl) S.createCtl.abort(); else { eng.stopWorker(); eng.stopWL(); } sheet.dl = null; return renderEngine(); }
-    if (act === "del") { var o = it.opts.filter(function (x) { return x.rt === btn.dataset.rt; })[0]; if (!o) return; eng.stopWorker(); eng.stopWL(); await (o.rt === "webllm" ? HFM.wlRemove(o.id) : HFM.remove(o.id)); toast(it.e.name + " removed from this device."); return renderEngine(); }
+    if (act === "del") { var o = it.opts.filter(function (x) { return x.rt === btn.dataset.rt; })[0]; if (!o) return; await removeCopy(o.rt, o.id); toast(it.e.name + " removed from this device."); return renderEngine(); }
     if (act === "forget") { var m = it.e.hf; if (!m) return; await HFM.remove(m.id); HFM.removeCustom(m.id); eng.setHfConf({ custom: (conf.custom || []).filter(function (x) { return x !== m.id; }) }); toast(m.name + " removed."); renderEngine(); }
   }
+
+  /* ----- Find more: Hugging Face ----- */
+  async function hubSearch(q) {
+    q = (q || "").trim(); if (q.length < 2) return; pick.hubq = q; pick.hub = { q: q, loading: true }; drawHub();
+    try {
+      if (window.NanoTools && NanoTools.log) NanoTools.log("huggingface.co", "searched models for “" + q + "”");
+      var r = await fetch("https://huggingface.co/api/models?filter=onnx&filter=transformers.js&filter=text-generation&sort=downloads&direction=-1&limit=30&search=" + encodeURIComponent(q)); if (!r.ok) throw new Error("Hugging Face answered " + r.status + ".");
+      pick.hub = { q: q, res: (await r.json()).filter(function (x) { return (x.tags || []).indexOf("gguf") < 0; }).map(function (x) { return { id: x.id, dl: x.downloads, likes: x.likes }; }) };   // browser-ready ONNX repos only
+    } catch (e) { pick.hub = { q: q, err: HFM.isOffline() ? "You’re offline — searching needs a connection." : "Couldn’t reach Hugging Face. " + ((e && e.message) || "") }; }
+    drawHub();
+  }
+  function drawHub() {
+    var host = $("#mm-hubres"); if (!host) return; var h = pick.hub;
+    if (!h) { host.innerHTML = '<p class="g-set-d">Try a model family or a use — “qwen”, “gemma”, “coder”, “tiny”.</p>'; return; }
+    if (h.loading) { host.innerHTML = '<p class="g-set-d"><span class="g-mini-spin"></span> Searching…</p>'; return; }
+    if (h.err) { host.innerHTML = '<p class="g-set-d g-warn">' + esc(h.err) + "</p>"; return; }
+    var have = pick.ctx ? pick.ctx.conf.custom || [] : [], res = h.res.filter(function (r) { return !HFM.byId(r.id) && have.indexOf(r.id) < 0; });
+    host.innerHTML = res.length ? '<div class="g-rows">' + res.map(function (r) { return '<div class="g-r" data-hubid="' + esc(r.id) + '"><div class="g-r-main"><div class="g-r-t"><b>' + esc(r.id.split("/").pop()) + "</b></div><small>" + esc(r.id.split("/")[0]) + " · " + (r.dl || 0).toLocaleString() + ' downloads</small></div><div class="g-r-act"><button type="button" class="g-pill-btn" data-act="hubadd"><i class="bi bi-plus-lg"></i> Add</button></div></div>'; }).join("") + "</div>"
+      : '<p class="g-set-d">Nothing new found for “' + esc(h.q) + "”.</p>";
+  }
+  function addCustom(id) {
+    var conf = eng.hfConf(), cs = (conf.custom || []).slice(); if (cs.indexOf(id) < 0) cs.push(id); eng.setHfConf({ custom: cs }); toast(id.split("/").pop() + " added — find it under “Other & added by you” in Models."); return renderEngine();
+  }
+  function findBody(c) {
+    var mine = HFM.ofKind("llm").filter(function (m) { return m.custom; });
+    return '<div class="mm-card"><h3>Search Hugging Face</h3><p class="g-set-d">Thousands of browser-ready chat models (ONNX) are on the Hugging Face Hub. Only your search text is sent, and only when you search.</p>' +
+      '<form class="mm-form" id="mm-hubform"><input type="search" id="mm-hubq" placeholder="e.g. qwen, gemma, coder…" autocomplete="off" spellcheck="false" aria-label="Search Hugging Face" value="' + esc(pick.hubq) + '"><button class="btn btn-p btn-sm" type="submit">Search</button></form><div id="mm-hubres"></div></div>' +
+      '<div class="mm-card"><h3>Add by ID</h3><p class="g-set-d">Know the exact repository? Paste it, like <code>onnx-community/Qwen2.5-0.5B-Instruct</code>.</p><form class="mm-form" id="mm-addform"><input type="text" id="s-hf-custom" placeholder="org/name" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Hugging Face model id"><button class="btn btn-sm" type="submit">Add</button></form>' +
+      '<p class="g-set-d">Sizes aren’t checked for models added this way, so very large ones can run out of memory.</p></div>' +
+      '<div class="mm-card"><h3>Your added models</h3>' + (mine.length ? '<div class="mm-lines">' + mine.map(function (m) { return '<div class="mm-line"><div><b>' + esc(m.name) + "</b><small>" + esc(m.id) + '</small></div><button type="button" class="g-link" data-act="forget" data-id="' + esc(m.id) + '">Remove</button></div>'; }).join("") + "</div>" : '<p class="g-set-d">Nothing yet.</p>') + "</div>";
+  }
+
+  /* ----- Storage ----- */
+  function storageBody(c, st, off) {
+    var rows = [];
+    HFM.catalog.forEach(function (m) { if ((c.cached[m.id] || 0) > 1e6) rows.push({ rt: "hf", id: m.id, name: m.name, bytes: c.cached[m.id], kind: m.kind }); });
+    HFM.wlCatalog.forEach(function (m) { if ((c.wlCached[m.id] || 0) > 1e6) rows.push({ rt: "webllm", id: m.id, name: m.name, bytes: c.wlCached[m.id] }); else if (c.part[m.id]) rows.push({ rt: "webllm", id: m.id, name: m.name, bytes: m.bytes * c.part[m.id], partial: c.part[m.id] }); });
+    rows.sort(function (a, b) { return b.bytes - a.bytes; });
+    var used = rows.reduce(function (a, r) { return a + r.bytes; }, 0), pct = st.quota ? Math.max(used ? 1.5 : 0, Math.min(100, used / st.quota * 100)) : 0, info = S.engine || {};
+    var rowsHtml = rows.length ? '<div class="mm-lines">' + rows.map(function (r) {
+      return '<div class="mm-line" data-rt="' + r.rt + '" data-id="' + esc(r.id) + '"><div><b>' + esc(r.name) + (r.partial ? ' <u class="tg">incomplete · ' + Math.round(r.partial * 100) + "%</u>" : "") + "</b><small>" + HFM.fmtBytes(r.bytes) + " · " + RTNAME[r.rt] + (r.kind === "vlm" ? " · image add-on" : r.kind === "asr" ? " · voice add-on" : "") + "</small></div><span>" + (r.partial ? '<button type="button" class="g-link" data-act="resume">Resume</button> ' : "") + '<button type="button" class="g-link" data-act="rm">Remove</button></span></div>';
+    }).join("") + "</div>" : '<p class="g-set-d">No models are saved on this device yet.</p>';
+    var wipeBtn = pick.wipe ? '<div class="mm-danger-row"><span>Delete everything, ' + HFM.fmtBytes(used) + "?</span>" + '<button type="button" class="btn btn-sm mm-del" data-act="wipe-yes">Yes, delete all</button><button type="button" class="btn btn-sm" data-act="wipe-no">Keep</button></div>'
+      : '<button type="button" class="btn btn-sm mm-del" data-act="wipe"' + (!rows.length ? " disabled" : "") + '><i class="bi bi-trash3"></i> Delete all model data</button>';
+    return '<div class="mm-card"><div class="mm-meter"><div><b>' + HFM.fmtBytes(used) + "</b><small>of models on this device</small></div><div>" + (st.quota ? "<small>" + HFM.fmtBytes(Math.max(0, st.quota - st.usage)) + " free of " + HFM.fmtBytes(st.quota) + " your browser allows</small>" : "") + '</div></div><div class="mm-bar"><i style="width:' + pct + '%"></i></div>' +
+      '<p class="g-set-d">' + (st.persisted ? '<i class="bi bi-check2-circle" style="color:var(--ok)"></i> Your browser has promised to keep these.' : 'The browser may clear them when space is low. <button type="button" class="g-link" data-act="persist">Ask it to keep them</button>') + "</p></div>" +
+      '<div class="mm-card"><h3>Downloaded</h3>' + rowsHtml + "</div>" +
+      '<div class="mm-card"><h3>Offline use</h3><p class="g-set-d">Save the app and your model once, and chat with no connection at all.</p>' + offlineCard(off, info, c.conf) + "</div>" +
+      '<div class="mm-card"><h3>Performance</h3><p class="g-set-d">Where Transformers.js models run. WebLLM models always use the graphics card.</p><div class="g-seg" role="group" aria-label="Run on">' + [["auto", "Automatic"], ["webgpu", "Graphics card"], ["wasm", "Processor"]].map(function (m) { return '<button type="button" data-dev="' + m[0] + '" class="' + (c.conf.device === m[0] ? "on" : "") + '"' + (m[0] === "webgpu" && !c.d.webgpu ? " disabled" : "") + ">" + m[1] + "</button>"; }).join("") + "</div></div>" +
+      '<div class="mm-card mm-danger"><h3>Delete all model data</h3><p class="g-set-d">Removes every downloaded model, unfinished download and saved model setting from this browser. Your chats aren’t touched. Models can be downloaded again any time.</p>' + wipeBtn + "</div>";
+  }
+  async function storageAction(btn) {
+    var act = btn.dataset.act, line = btn.closest(".mm-line"), rt = line && line.dataset.rt, id = line && line.dataset.id;
+    if (act === "persist") { var ok = await HFM.persist(); toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); return renderEngine(); }
+    if (act === "dev") return;
+    if (act === "wipe") { pick.wipe = true; return renderEngine(); }
+    if (act === "wipe-no") { pick.wipe = false; return renderEngine(); }
+    if (act === "wipe-yes") {
+      pick.wipe = false; sheet.dl = null; eng.stopWorker(); eng.stopWL(); var n = await HFM.clearAll();
+      eng.setHfConf({ llm: null, vlm: undefined, asr: undefined, cpuBad: [] }); eng.setWlConf({ model: null }); eng.setPref("engine", "auto"); S.autoDl = false;
+      toast(n ? "Deleted " + n + " model files." : "Nothing to delete."); renderEngine(); await switchEngine(); return renderEngine();
+    }
+    if (act === "rm" && rt) { var nm = $("b", line).textContent.replace(/\s*incomplete.*$/, ""); await removeCopy(rt, id); toast(nm + " removed."); return renderEngine(); }
+    if (act === "resume" && rt === "webllm") { var e = HFM.entries().filter(function (x) { return x.wl && x.wl.id === id; })[0]; if (!e) return; pick.rt[e.key] = "webllm"; pick.tab = "models"; var it = itemOf(e, pick.ctx); return chooseModel(it); }
+  }
+
+  /* ----- the shell ----- */
   async function renderEngine() {
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
-    var body = $(".g-sheet-body", box), keep = body ? body.scrollTop : 0, open = {}, hadFocus = document.activeElement && document.activeElement.id === "g-pk-q"; $$("details[data-k]", box).forEach(function (x) { open[x.dataset.k] = x.open; });
+    var card = $(".g-sheet-card", box), body = $("#mm-body", box), keep = body ? body.scrollTop : 0, tab = pick.tab, hadFocus = document.activeElement ? document.activeElement.id : "";
     var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), wlCached = await HFM.wlCached(), st = await HFM.storage(), off = await HFM.offline(), d = HFM.device;
     pick.ctx = { mode: mode, info: info, conf: conf, cached: cached, wlCached: wlCached, d: d, part: HFM.wlPartial(), free: st.quota ? st.quota - st.usage : Infinity };
-    var chromeOK = typeof window.LanguageModel !== "undefined", auto = mode === "auto", own = ownModel(info);
-    var now = info.engine === "chrome" ? "Gemini Nano" : own ? esc(info.model) : "No model available";
-    var nowSub = info.engine === "chrome" ? "Built into Chrome" : own ? RTNAME[info.engine] + " · " + (info.device === "webgpu" ? "your graphics card" : "your processor") : "";
-    var rows = offlineRows(off, info, conf), offReady = rows.every(function (r) { return r[1]; }), onDevice = info.engine === "chrome" || (info.engine === "hf" ? !!cached[info.id] : info.engine === "webllm" && !!wlCached[eng.wlConf().model]);
-    var h = '<div class="g-sheet-h"><div><b>Models</b><small>' + (d.mobile ? "Phone" : "Computer") + (d.webgpu ? " · WebGPU" : " · CPU only") + (d.memoryGB ? " · ≥" + d.memoryGB + " GB" : "") + '</small></div><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div>' +
-      '<div class="g-sheet-body"><div class="g-now"><i class="bi bi-' + (info.engine === "chrome" ? "cpu" : "box") + '"></i><div><small>' + (own && !onDevice ? "Selected · not downloaded yet" : "Running now") + "</small><b>" + now + "</b>" + (nowSub ? "<span>" + nowSub + "</span>" : "") + "</div>" +
-      (auto ? '<u class="g-auto" title="The app chooses for you">Automatic</u>' : '<button type="button" class="g-pill-btn" id="g-pk-auto" title="Go back to letting the app choose">Automatic</button>') + "</div>" +
-      '<p class="g-set-d g-nowd">' + (auto ? "Picks Gemini Nano when Chrome has it, otherwise a model that suits this device. Choose any model below to pin it." : "You picked this model. “Automatic” lets the app choose again.") + (offReady ? ' <span class="g-offok"><i class="bi bi-check2-circle"></i> Works offline</span>' : "") + "</p>" +
-      (eng.crashNote ? '<p class="g-note warn"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
-      (sheet.dl && d.mobile ? '<p class="g-note"><i class="bi bi-phone"></i> Keep this screen on while it downloads. If you leave, it picks up where it stopped.</p>' : "") +
-      '<div class="g-find"><i class="bi bi-search"></i><input type="search" id="g-pk-q" placeholder="Search models — name, family, “code”…" autocomplete="off" spellcheck="false" aria-label="Search models" value="' + esc(pick.q) + '"></div>' +
-      '<div class="g-fchips" role="group" aria-label="Filter models">' + FILTERS.map(function (f) { return '<button type="button" data-f="' + f[0] + '" class="' + (pick.f === f[0] ? "on" : "") + '" aria-pressed="' + (pick.f === f[0]) + '">' + f[1] + "</button>"; }).join("") + "</div>" +
-      '<div id="g-pick"></div>' +
-      '<details data-k="media"' + (open.media ? " open" : "") + '><summary>Image &amp; voice add-ons</summary><p class="g-set-d g-pad">Small helper models that let any chat model read pictures and voice clips.</p><div class="g-rows">' + HFM.catalog.filter(function (m) { return m.kind === "vlm" || m.kind === "asr"; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div></details>" +
-      '<details data-k="adv"' + (open.adv ? " open" : "") + '><summary>Offline, storage &amp; advanced <em>' + (offReady ? "ready" : "not saved yet") + '</em></summary><div class="g-adv">' + offlineCard(off, info, conf) + '<label for="s-hf-device">Run Transformers.js models on</label><select id="s-hf-device"><option value="auto">Automatic (GPU if available)</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU (WebAssembly)</option></select>' +
-      '<label for="s-hf-custom">Add a model by its Hugging Face id</label><div class="g-addrow"><input type="text" id="s-hf-custom" placeholder="org/name-ONNX" spellcheck="false" autocapitalize="off" autocomplete="off"><button type="button" class="btn btn-sm" id="s-hf-add">Add</button></div>' +
-      '<p class="g-set-d">Storage: ' + HFM.fmtBytes(st.usage) + " used" + (st.quota ? " of " + HFM.fmtBytes(st.quota) : "") + (st.persisted ? " · kept" : ' · <button type="button" class="g-link" id="s-hf-persist">ask the browser to keep models</button>') + "</p></div></details></div>";
-    box.querySelector(".g-sheet-card").innerHTML = h; var nb = $(".g-sheet-body", box); drawList(); nb.scrollTop = keep;
-    $$("details[data-k]", box).forEach(function (x) { if (x.dataset.k === "blk") return; });
-    $("#s-hf-device").value = conf.device;
+    var own = ownModel(info), auto = mode === "auto", t = TABS.filter(function (x) { return x[0] === tab; })[0] || TABS[0];
+    var onDevice = info.engine === "chrome" || (info.engine === "hf" ? !!cached[info.id] : info.engine === "webllm" && !!wlCached[eng.wlConf().model]);
+    var using = info.engine === "chrome" ? ["Gemini Nano", "Built into Chrome"] : own ? [esc(info.model), (onDevice ? RTNAME[info.engine] + " · " + (info.device === "webgpu" ? "graphics card" : "processor") : "Not downloaded yet")] : ["No model", "Choose one above"];
+    var rail = TABS.map(function (x) { return '<button type="button" role="tab" data-tab="' + x[0] + '" aria-selected="' + (x[0] === tab) + '" class="' + (x[0] === tab ? "on" : "") + '"><i class="bi bi-' + x[1] + '"></i><span>' + x[2] + "</span></button>"; }).join("");
+    var main = tab === "find" ? findBody(pick.ctx) : tab === "storage" ? storageBody(pick.ctx, st, off)
+      : '<div class="mm-tools"><div class="g-find"><i class="bi bi-search"></i><input type="search" id="g-pk-q" placeholder="Search models — name, maker, “code”…" autocomplete="off" spellcheck="false" aria-label="Search models" value="' + esc(pick.q) + '"></div>' +
+        '<div class="g-fchips" role="group" aria-label="Filter models">' + FILTERS.map(function (f) { return '<button type="button" data-f="' + f[0] + '" class="' + (pick.f === f[0] ? "on" : "") + '" aria-pressed="' + (pick.f === f[0]) + '">' + f[1] + "</button>"; }).join("") + '</div></div>' +
+        (eng.crashNote ? '<p class="g-note warn"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") + (sheet.dl && d.mobile ? '<p class="g-note"><i class="bi bi-phone"></i> Keep this screen on while it downloads. If you leave, it picks up where it stopped.</p>' : "") + '<div id="mm-list"></div>';
+    var foot = tab !== "models" ? "" : '<footer class="mm-foot"><span class="mm-dot ' + (own && !onDevice ? "warn" : info.engine ? "ok" : "") + '"></span><div class="mm-using"><b>' + using[0] + "</b><small>" + using[1] + '</small></div><label class="mm-switch" title="Automatic: Gemini Nano when Chrome has it, otherwise the best model for this device"><span>Automatic</span><input type="checkbox" id="mm-auto"' + (auto ? " checked" : "") + '><i class="mm-knob"></i></label></footer>';
+    card.classList.add("mm");
+    card.innerHTML = '<nav class="mm-rail" role="tablist" aria-label="Sections"><div class="mm-brand"><b>Models</b><small>' + (d.mobile ? "Phone" : "Computer") + (d.webgpu ? " · WebGPU" : " · CPU only") + (d.memoryGB ? " · ≥" + d.memoryGB + " GB" : "") + "</small></div>" + rail + '</nav><section class="mm-main"><header class="mm-head"><div><h2>' + t[2] + "</h2><p>" + t[3] + '</p></div><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></header><div class="mm-body" id="mm-body">' + main + "</div>" + foot + "</section>";
+    var nb = $("#mm-body", box); if (tab === "models") drawList(); else if (tab === "find") drawHub(); nb.scrollTop = keep;
     $("[data-close]", box).addEventListener("click", closeModelMenu);
-    var qi = $("#g-pk-q"); if (hadFocus) { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
-    qi.addEventListener("input", function () { pick.q = this.value; drawList(); });
-    $$("[data-f]", box).forEach(function (b) { b.addEventListener("click", function () { pick.f = b.dataset.f; $$("[data-f]", box).forEach(function (x) { var on = x.dataset.f === pick.f; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); }); drawList(); }); });
-    $("#g-pick", box).addEventListener("click", function (ev) { var b = ev.target.closest("[data-act]"); if (b && !b.disabled) pickAction(b); });
-    $("#g-pick", box).addEventListener("toggle", function (ev) { if (ev.target.dataset && ev.target.dataset.k === "blk") pick.open.blk = ev.target.open; }, true);
-    var au = $("#g-pk-auto"); if (au) au.addEventListener("click", function () { eng.setPref("engine", "auto"); S.autoDl = false; switchEngine().then(renderEngine); });
-    $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine().then(renderEngine); });
-    $("#s-hf-add").addEventListener("click", function () {
-      if (HFM.isOffline()) { toast("You’re offline — a new model has to be downloaded, so it needs a connection."); return; }
-      var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; }
-      var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs }); renderEngine();
-    });
-    wireOffline();
-    var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
-    $$(".g-r[data-id]", box).forEach(function (row) {   // the image & voice add-ons
+    $$("[data-tab]", box).forEach(function (b) { b.addEventListener("click", function () { if (pick.tab === b.dataset.tab) return; pick.tab = b.dataset.tab; pick.wipe = false; renderEngine(); }); });
+    if (tab === "models") {
+      var qi = $("#g-pk-q"); if (hadFocus === "g-pk-q") { qi.focus(); qi.setSelectionRange(qi.value.length, qi.value.length); }
+      qi.addEventListener("input", function () { pick.q = this.value; drawList(); });
+      $$("[data-f]", box).forEach(function (b) { b.addEventListener("click", function () { pick.f = b.dataset.f; $$("[data-f]", box).forEach(function (x) { var on = x.dataset.f === pick.f; x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); }); drawList(); }); });
+      $("#mm-list", box).addEventListener("click", function (ev) {
+        var sm = ev.target.closest("summary"); if (sm) { ev.preventDefault(); var dt = sm.parentNode; dt.open = !dt.open; pick.open[dt.dataset.k] = dt.open; return; }
+        var b = ev.target.closest("[data-act]"); if (b && !b.disabled) pickAction(b);
+      });
+      $("#mm-auto", box).addEventListener("change", function () { if (this.checked) { eng.setPref("engine", "auto"); S.autoDl = false; switchEngine().then(renderEngine); } else { eng.setPref("engine", info.engine || "auto"); toast("Pinned — your choice stays until you turn Automatic back on."); renderEngine(); } });
+    } else if (tab === "find") {
+      $("#mm-hubform", box).addEventListener("submit", function (ev) { ev.preventDefault(); hubSearch($("#mm-hubq").value); });
+      $("#mm-addform", box).addEventListener("submit", function (ev) {
+        ev.preventDefault(); if (HFM.isOffline()) { toast("You’re offline — a new model has to be downloaded, so it needs a connection."); return; }
+        var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; } addCustom(v);
+      });
+      $("#mm-body", box).addEventListener("click", async function (ev) {
+        var b = ev.target.closest("[data-act]"); if (!b) return;
+        if (b.dataset.act === "hubadd") return addCustom(b.closest(".g-r").dataset.hubid);
+        if (b.dataset.act === "forget") { var m = HFM.byId(b.dataset.id); if (!m) return; await HFM.remove(m.id); HFM.removeCustom(m.id); eng.setHfConf({ custom: (eng.hfConf().custom || []).filter(function (x) { return x !== m.id; }) }); toast(m.name + " removed."); renderEngine(); }
+      });
+    } else {
+      $("#mm-body", box).addEventListener("click", function (ev) { var b = ev.target.closest("[data-act]"); if (b && !b.disabled) storageAction(b); var dv = ev.target.closest("[data-dev]"); if (dv && !dv.disabled) { eng.setHfConf({ device: dv.dataset.dev }); eng.stopWorker(); switchEngine().then(renderEngine); } });
+      wireOffline();
+    }
+  }
+  /** The image & voice add-on rows (they use the older row layout). */
+  function wireMedia(host) {
+    $$(".g-r[data-id]", host).forEach(function (row) {
       var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id), use = $("[data-act=use]", row), get = $("[data-act=get]", row), del = $("[data-act=del]", row), cancel = $("[data-act=cancel]", row);
-      if (use) use.addEventListener("click", function () { selectMedia(id, kind); });
-      if (get) get.addEventListener("click", function () { selectMedia(id, kind); });
-      if (cancel) cancel.addEventListener("click", function () { if (S.createCtl) S.createCtl.abort(); else eng.stopWorker(); sheet.dl = null; renderEngine(); });
-      if (del) del.addEventListener("click", async function () { eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); renderEngine(); });
+      if (use) use.addEventListener("click", function (e) { e.stopPropagation(); selectMedia(id, kind); });
+      if (get) get.addEventListener("click", function (e) { e.stopPropagation(); selectMedia(id, kind); });
+      if (cancel) cancel.addEventListener("click", function (e) { e.stopPropagation(); if (S.createCtl) S.createCtl.abort(); else eng.stopWorker(); sheet.dl = null; renderEngine(); });
+      if (del) del.addEventListener("click", async function (e) { e.stopPropagation(); eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); renderEngine(); });
     });
   }
   /** Image and voice add-ons: choose, and fetch if needed. */
@@ -976,6 +1039,7 @@
       var bar = $(".g-r-prog", row); bar.hidden = false; $("i", bar).style.width = Math.round((p.loaded || 0) * 100) + "%"; var pt = $(".g-r-pt", row); if (pt) pt.textContent = dlText();
     });
     eng.on("cached", function () { sheet.dl = null; if (sheet.open) renderEngine(); });
+    eng.on("failed", function () { sheet.dl = null; if (sheet.open) renderEngine(); });   // a failed download must not leave a stale progress bar behind
   }
 
   function modelName() { var i = S.engine; return !i || !i.engine ? "No model" : i.engine === "chrome" ? "Gemini Nano" : i.model; }

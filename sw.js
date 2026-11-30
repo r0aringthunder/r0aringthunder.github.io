@@ -13,7 +13,7 @@
 const SHELL = "wdm-shell-v3", VENDOR = "wdm-vendor-v1";
 const APP = ["/ai", "/manifest.webmanifest", "/assets/favicon.ico", "/assets/pwa/icon-192.png", "/assets/pwa/icon-512.png", "/assets/pwa/apple-touch-icon.png",
   "/css/site.css", "/css/nano.css", "/css/gemini.css", "/css/tools.css",
-  "/js/site.js", "/js/gallery.js", "/js/gemini-md.js", "/js/hf-models.js", "/js/hf-worker.js", "/js/webllm-worker.js", "/js/nano-engine.js", "/js/nano.js", "/js/gemini-store.js", "/js/nano-media.js",
+  "/js/site.js", "/js/gallery.js", "/js/gemini-md.js", "/js/hf-models.js", "/js/hf-worker.js", "/js/webllm-worker.js", "/js/model-fetch.js", "/js/nano-engine.js", "/js/nano.js", "/js/gemini-store.js", "/js/nano-media.js",
   "/js/nano-tools.js", "/js/nano-tool-ui.js", "/js/nano-tools-extra.js", "/js/nano-tool-ui-extra.js", "/js/nano-dungeon.js", "/js/gemini.js"];
 /* Small and always needed. The model runtime is bigger and only matters for open models, so it is fetched on request (see "precache"). */
 const FONTS = ["https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css", "https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap"];

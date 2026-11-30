@@ -81,7 +81,7 @@
 
   /* ---------- which model is selected, and loading it ---------- */
   E.hfConf = function () {
-    var c = pref("hf", {}) || {}; HF.addCustom(c.custom);
+    var c = pref("hf", {}) || {}; HF.addCustom(c.custom); HF.cpuBad = c.cpuBad || [];
     var llm = c.llm && HF.byId(c.llm) ? c.llm : HF.recommend().id, lm = HF.byId(llm);
     if (HF.device.checked && lm && HF.fit(lm, HF.plan(lm, c.device || "auto")).level === "block") llm = HF.recommend().id;   // never start a model this device can't hold
     var bad = c.gpuBad || [], dev = c.device || "auto"; if ((bad.indexOf(llm) > -1 || bad.length >= 2) && dev !== "webgpu") dev = "wasm";   // two models garbled on this GPU: its 4-bit path is unreliable, so skip it for everything   // this GPU produced garbage for this model: stay on the CPU
@@ -116,7 +116,7 @@
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
         if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); try { caches.open(HF.CACHE).then(function (ch) { return ch.delete("https://huggingface.co/" + id + "/resolve/main/onnx/model_" + plan.dtype + ".onnx"); }); } catch (x) {} /* the GPU weights are useless on this device: free the space */ E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
       }
-    } catch (e) { throw hfFriendly(e, model); }
+    } catch (e) { emit("failed", { kind: kind, model: model }); throw hfFriendly(e, model, plan); }
     finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: model, plan: plan };
   };
@@ -136,9 +136,13 @@
     setPref("hf", c);
   })();
   /** Plain-language versions of what goes wrong when a model downloads or loads. */
-  function hfFriendly(e, m) {
+  function hfFriendly(e, m, plan) {
     var msg = String((e && e.message) || e), name = (e && e.name) || "Error", out = null;
     if (name === "AbortError" || name === "QuotaExceededError" || name === "NotSupportedError") return e;
+    if (plan && plan.device === "wasm" && /could not find an implementation|not implemented|no kernel|unsupported (op|operator)|GatherBlockQuantized/i.test(msg)) {   // an operator the CPU build of onnxruntime doesn't have
+      var cc = pref("hf", {}) || {}; cc.cpuBad = (cc.cpuBad || []).filter(function (z) { return z !== m.id; }).concat([m.id]); setPref("hf", cc); E.refresh();
+      var gx = new Error(m.name + " can’t run on the CPU — it needs a graphics card (WebGPU), which this browser doesn’t have. Choose another model; it’s now marked as unavailable here."); gx.name = "NotSupportedError"; return gx;
+    }
     if (/network error|failed to fetch|networkerror|HTTP 5\d\d|HTTP 429|HTTP 408|incomplete download|load failed|timed out|aborted/i.test(msg)) out = ["NetworkError", "The download was interrupted. Tap “try again” and it picks up where it stopped — files already saved aren’t downloaded twice. (" + msg.slice(0, 120) + ")"];
     else if (/out of memory|oom|device.*lost|allocate|GPUOutOfMemory|bad_alloc|Aborted\(\)/i.test(msg)) out = ["OutOfMemory", "This device ran out of memory loading " + m.name + ". Close other tabs and apps and try again, or choose a smaller model."];
     if (!out) return e; var x = new Error(out[1]); x.name = out[0]; return x;
@@ -394,7 +398,7 @@
       try { var r = await wlCall({ type: "load", model: plan.modelId }, function (x) { if (x.type === "progress") { pend = x; if (!tmr || x.note) { clearTimeout(tmr); tmr = setTimeout(flushP, x.note ? 0 : 120); } } }, signal); WLW.ctx = r.ctx || 4096; }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
       WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.wlSetPartial(m.id, 0); HF.markWarmWL(); HF.persist(); if (!cached) emit("cached", { model: pm });
-    } catch (e) { throw wlFriendly(e, m, HF.wlPartial()[m.id] || 0); }
+    } catch (e) { emit("failed", { kind: "llm", model: pm }); throw wlFriendly(e, m, HF.wlPartial()[m.id] || 0); }
     finally { WLW.loading = Math.max(0, WLW.loading - 1); try { localStorage.removeItem(WL_GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: m, plan: plan };
   }
