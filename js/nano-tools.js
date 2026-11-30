@@ -18,6 +18,7 @@
   /* ---------- the network log + the one place tools may touch the internet ---------- */
   T.netlog = []; var netListeners = [];
   T.onNet = function (f) { netListeners.push(f); };
+  T.log = function (host, what) { logNet(host, what); };   // the engine writes its model downloads here too
   function logNet(host, what) { T.netlog.unshift({ t: Date.now(), host: host, what: what }); T.netlog.length = Math.min(T.netlog.length, 30); netListeners.forEach(function (f) { try { f(); } catch (e) {} }); }
   async function netFetch(host, what, url, signal) {
     if (pref("net", false) !== true) throw new Error("Internet tools are turned off (Agent → Internet).");

@@ -54,7 +54,7 @@
   /** LanguageModel.create, retried a couple of times: right after a (hard) reload Chrome can fail transiently while it is still starting. */
   async function createRetry(o) {
     for (var i = 0; ; i++) {
-      try { return await LanguageModel.create(o); }
+      try { return await NanoLM.create(o); }
       catch (e) {
         var n = e && e.name;
         if (i >= 2 || n === "AbortError" || n === "NotAllowedError" || n === "QuotaExceededError" || n === "NotSupportedError" || n === "SecurityError") throw e;
@@ -67,7 +67,7 @@
     var s = "unavailable";
     waits = waits || [0, 500, 1400, 3000]; for (var i = 0; i < waits.length; i++) {
       if (waits[i]) await sleep(waits[i]);
-      try { s = await LanguageModel.availability(opts); } catch (e) { s = "unavailable"; }
+      try { s = await NanoLM.availability(opts); } catch (e) { s = "unavailable"; }
       if (s !== "unavailable") break;
     }
     return s;
@@ -148,7 +148,7 @@
     }
     return out;
   }
-  function sigOf(chat) { var st = chat.settings; return JSON.stringify([systemText(chat), chat.langIn, chat.langOut, st.samplingMode, st.topK, st.temperature, caps.img, caps.audio]); }
+  function sigOf(chat) { var st = chat.settings; return JSON.stringify([systemText(chat), chat.langIn, chat.langOut, st.samplingMode, st.topK, st.temperature, caps.img, caps.audio, S.engine ? S.engine.engine + ":" + (S.engine.id || "") : ""]); }
   function effWin(chat, win) { var b = chat.settings.budget; return win ? (b ? Math.min(b, win) : win) : 0; }
 
   function liveOf(chat) { var l = S.live.get(chat.id); return l && l.session; }
@@ -342,6 +342,7 @@
     var ring = $("#g-ring-arc"); ring.style.strokeDasharray = (pct * 1.634).toFixed(1) + " 163.4"; ring.classList.toggle("hot", hot); $("#g-ring-pct").textContent = eff ? pct.toFixed(0) + "%" : "—";
     $("#g-meter-txt").innerHTML = eff ? "<b>" + fmt(u.used) + "</b> / " + fmt(eff) + (u.win && eff < u.win ? "<em> · budget of " + fmt(u.win) + "</em>" : "") : "—";
     var chips = [];
+    if (S.engine && S.engine.engine) chips.push('<span class="tag" title="' + esc(S.engine.label) + '"><i class="bi bi-cpu"></i> ' + esc(S.engine.engine === "chrome" ? "Gemini Nano" : S.engine.model) + "</span>");
     var p = persona(chat.persona); chips.push('<span class="tag"><i class="bi bi-' + (p ? p.icon : "pencil") + '"></i> ' + esc(chat.system && !p ? "custom" : (p ? p.name : "custom")) + "</span>");
     if (chat.langOut !== "en" || chat.langIn !== "en") chips.push('<span class="tag">' + esc(chat.langIn) + " → " + esc(chat.langOut) + "</span>");
     chips.push('<span class="tag' + (pct >= chat.settings.compactAt ? " hot" : "") + '"><i class="bi bi-speedometer2"></i> ' + (eff ? fmt(u.used) + "/" + fmt(eff) : "—") + "</span>");
@@ -686,6 +687,59 @@
     tabs.forEach(function (b) { var on = b.dataset.tab === t; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); b.tabIndex = on ? 0 : -1; });
     $$(".g-pane").forEach(function (p) { p.hidden = p.dataset.pane !== t; }); Store.setPref("tab", t);
   }
+  /* ---------- Model tab: which engine, which model, downloads and storage ---------- */
+  var HFM = window.HFModels, eng = window.NanoEngine, rowProg = {};
+  async function switchEngine() {
+    eng.refresh(); S.live.forEach(function (v, id) { drop(id); }); S.ready = false; booted2 = false; lock(true); await init(true); renderChat();
+  }
+  async function renderEngine() {
+    var box = $("#s-engine"); if (!box || !HFM || !eng) return; await HFM.detect();
+    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), d = HFM.device;
+    var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '">' + m[1] + "</button>"; }).join("");
+    var h = '<h3 class="g-ch">Engine</h3><div class="g-seg" role="group" aria-label="Engine">' + seg + "</div>" +
+      '<p class="g-set-d">' + (info.engine === "chrome" ? "Using <b>Chrome’s built-in Gemini Nano</b>." : info.engine === "hf" ? "Using <b>" + esc(info.model) + "</b> in this browser (" + (info.device === "webgpu" ? "WebGPU" : "CPU") + "). " : "No engine available.") +
+      ' Auto uses Chrome’s model when this browser has one, otherwise the in-browser models below — which also work on phones and other browsers.</p>' +
+      '<div class="g-dev"><span class="' + (d.webgpu ? "ok" : "warn") + '"><i class="bi bi-gpu-card"></i> ' + (d.webgpu ? "WebGPU" : "no WebGPU — CPU") + "</span><span><i class=\"bi bi-" + (d.mobile ? "phone" : "laptop") + '"></i> ' + (d.mobile ? "mobile" : "desktop") + "</span>" + (d.memoryGB ? "<span><i class=\"bi bi-memory\"></i> ≥" + d.memoryGB + " GB RAM</span>" : "") + "</div>";
+    var groups = [["llm", "Chat models"], ["vlm", "Vision (images)"], ["asr", "Speech (voice → text)"]];
+    h += '<h3 class="g-ch" style="margin-top:6px">In-browser models</h3><p class="g-set-d" style="margin-top:-4px">Open models from Hugging Face, run by Transformers.js. Downloaded once to this browser, then offline. Nothing you type leaves your device.</p>';
+    groups.forEach(function (g) {
+      var list = HFM.catalog.filter(function (m) { return m.kind === g[0]; }); if (!list.length) return;
+      h += '<div class="g-tg"><span>' + g[1] + "</span></div>";
+      list.forEach(function (m) {
+        var plan = HFM.plan(m, conf.device), sel = conf[m.kind] === m.id, have = (cached[m.id] || 0) > 1e6, big = d.mobile && plan.bytes > 600e6;
+        h += '<div class="g-mrow' + (sel ? " on" : "") + '" data-id="' + esc(m.id) + '" data-kind="' + m.kind + '"><button type="button" class="g-pick" data-act="pick" aria-pressed="' + sel + '" aria-label="Use ' + esc(m.name) + '"><i class="bi bi-' + (sel ? "record-circle-fill" : "circle") + '"></i></button>' +
+          '<div class="g-minfo"><b>' + esc(m.name) + '</b><small>' + esc(m.blurb) + "</small><div class=\"g-mtags\">" + (plan.bytes ? "<span>" + HFM.fmtBytes(plan.bytes) + "</span>" : "") + "<span>" + (plan.device === "webgpu" ? "WebGPU" : "CPU") + " · " + plan.dtype + "</span>" + (m.recommendMobile && d.mobile || m.recommendDesktop && !d.mobile ? '<span class="rec">recommended</span>' : "") + (big ? '<span class="warn">large for a phone</span>' : "") + '</div><div class="g-mprog" hidden><i></i></div></div>' +
+          '<div class="g-mact">' + (have ? '<span class="ok"><i class="bi bi-check2-circle"></i> saved</span><button type="button" class="g-link" data-act="del">remove</button>' : '<button type="button" class="btn btn-sm" data-act="get"><i class="bi bi-download"></i> ' + (plan.bytes ? HFM.fmtBytes(plan.bytes) : "get") + "</button>") + "</div></div>";
+      });
+    });
+    h += '<div class="g-set" style="margin-top:8px"><div class="g-set-h"><label for="s-hf-device">Run on</label></div><select id="s-hf-device"><option value="auto">Auto (WebGPU if available)</option><option value="webgpu">WebGPU (GPU)</option><option value="wasm">CPU (WebAssembly)</option></select></div>' +
+      '<div class="g-set"><div class="g-set-h"><label for="s-hf-custom">Add a model</label></div><div class="g-addrow"><input type="text" id="s-hf-custom" placeholder="org/name-ONNX" spellcheck="false"><button type="button" class="btn btn-sm" id="s-hf-add">add</button></div><p class="g-set-d">Any Transformers.js-compatible text-generation repo on Hugging Face (ONNX weights).</p></div>' +
+      '<p class="g-set-d">Storage: ' + HFM.fmtBytes(st.usage) + " used" + (st.quota ? " of " + HFM.fmtBytes(st.quota) : "") + (st.persisted ? " · kept (persistent)" : ' · <button type="button" class="g-link" id="s-hf-persist">ask the browser to keep it</button>') + "</p>";
+    box.innerHTML = h; $("#s-hf-device").value = conf.device;
+    $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { eng.setPref("engine", b.dataset.mode); switchEngine(); }); });
+    $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine(); });
+    $("#s-hf-add").addEventListener("click", function () {
+      var v = $("#s-hf-custom").value.trim(); if (!/^[\w.-]+\/[\w.-]+$/.test(v)) { toast("Use the form org/name, like onnx-community/Qwen2.5-0.5B-Instruct."); return; }
+      var cs = (conf.custom || []).slice(); if (cs.indexOf(v) < 0) cs.push(v); eng.setHfConf({ custom: cs, llm: v }); switchEngine().then(renderEngine);
+    });
+    var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
+    $$(".g-mrow", box).forEach(function (row) {
+      var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id);
+      $("[data-act=pick]", row).addEventListener("click", function () { var p = {}; p[kind] = id; eng.setHfConf(p); if (kind === "llm") { eng.setPref("engine", mode === "chrome" ? "hf" : mode); switchEngine().then(renderEngine); } else renderEngine(); });
+      var get = $("[data-act=get]", row); if (get) get.addEventListener("click", async function () {
+        var p = {}; p[kind] = id; eng.setHfConf(p); get.disabled = true; get.innerHTML = '<span class="g-mini-spin"></span> downloading';
+        try { await eng.ensure(kind, null); toast(m.name + " is ready."); } catch (e) { toast("Couldn’t download: " + ((e && e.message) || e)); }
+        if (kind === "llm") await switchEngine(); renderEngine();
+      });
+      var del = $("[data-act=del]", row); if (del) del.addEventListener("click", async function () { eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); if (kind === "llm" && conf.llm === id) await switchEngine(); renderEngine(); });
+    });
+  }
+  if (eng) eng.on("progress", function (p) {
+    var row = document.querySelector('.g-mrow[data-id="' + p.model.id + '"]');
+    if (row) { var bar = $(".g-mprog", row); bar.hidden = false; $("i", bar).style.width = Math.round(p.loaded * 100) + "%"; }
+    if (p.kind !== "llm") { var step = Math.floor(p.loaded * 4); if (rowProg[p.model.id] !== step) { rowProg[p.model.id] = step; toast("Downloading " + p.model.name + "… " + Math.round(p.loaded * 100) + "%"); } }
+  });
+
   /* ---------- Agent tab: tools, internet switch, network log ---------- */
   function renderNetLog() {
     var ul = $("#s-netlog"); if (!ul || !window.NanoTools) return; ul.innerHTML = ""; var log = NanoTools.netlog;
@@ -722,6 +776,7 @@
     $("#g-netclear").addEventListener("click", function () { NanoTools.netlog.length = 0; renderNetLog(); });
     NanoTools.onNet(renderNetLog); syncers.push(renderAgent);
   }
+  syncers.push(function () { renderEngine(); });
   /** Display options live in the browser, not in a chat: they follow you to every chat. */
   function applyView() { $(".g-app").classList.toggle("nowrap", pref("wrap", true) === false); }
   function initView() {
@@ -748,7 +803,7 @@
       LANGS.forEach(function (l) { $(x[0]).appendChild(new Option(l[1] + " (" + l[0] + ")", l[0])); });
       $(x[0]).addEventListener("change", async function () {
         var chat = S.chat, prev = chat[x[1]]; chat[x[1]] = this.value;
-        try { var a = await LanguageModel.availability({ expectedInputs: inputTypes(chat, false), expectedOutputs: [{ type: "text", languages: [chat.langOut] }] }); if (a === "unavailable") { chat[x[1]] = prev; this.value = prev; toast("That language isn’t available on this device."); return; } } catch (e) {}
+        try { var a = await NanoLM.availability({ expectedInputs: inputTypes(chat, false), expectedOutputs: [{ type: "text", languages: [chat.langOut] }] }); if (a === "unavailable") { chat[x[1]] = prev; this.value = prev; toast("That language isn’t available on this device."); return; } } catch (e) {}
         save(); drawMeters(); toast("Language updated — applies from the next message.");
       });
     });
@@ -894,17 +949,19 @@
     diag("browser", "Browser", cv ? cv.name + " " + cv.v : "not Chrome", cv && cv.v >= 148 ? "ok" : cv ? "warn" : "bad");
     diag("secure", "Secure context", window.isSecureContext ? "https" : "no", window.isSecureContext ? "ok" : "bad");
     diag("store", "Chat storage", Store.persistent ? "localStorage" : "memory only", Store.persistent ? "ok" : "warn");
-    if (!("LanguageModel" in self)) {
+    if (!NanoEngine.supported()) {
       caps.api = false; diag("api", "Prompt API", "missing", "bad"); setBadge("not supported in this browser", "bad"); lock(true);
       banner("bad", '<i class="bi bi-cpu"></i><div><b>This browser can’t run Gemini Nano yet.</b> You can still read and export saved chats. The page uses Chrome’s built-in <code>LanguageModel</code> API. What it needs:' + reqList() + helpBlock() + "</div>"); bannerWire(); return;
     }
-    caps.api = true; diag("api", "Prompt API", "present", "ok");
+    S.engine = await NanoEngine.info(); caps.api = true;
+    diag("api", "Engine", S.engine.engine === "chrome" ? "Chrome Gemini Nano" : S.engine.engine === "hf" ? S.engine.model + " · " + S.engine.device : "none", S.engine.engine ? "ok" : "bad");
+    if (S.engine.engine === "hf") diag("gpu", "WebGPU", HFModels.device.webgpu ? "yes" : "no — CPU", HFModels.device.webgpu ? "ok" : "warn");
     var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
     banner("", '<div class="g-spin"></div><div><b>Checking the on-device model…</b></div>');
     caps.avail = await availabilityRetry(TXT);
     async function has(type) { return (await availabilityRetry({ expectedInputs: [{ type: "text", languages: ["en"] }, { type: type }], expectedOutputs: TXT.expectedOutputs }, [0, 700])) !== "unavailable"; }
     if (caps.avail !== "unavailable") { var both = await Promise.all([has("image"), has("audio")]); caps.img = both[0]; caps.audio = both[1]; } else { caps.img = caps.audio = false; }
-    try { caps.params = typeof LanguageModel.params === "function" ? await LanguageModel.params() : null; } catch (e) { caps.params = null; }
+    try { caps.params = await NanoLM.params(); } catch (e) { caps.params = null; }
     diag("avail", "Text model", caps.avail, caps.avail === "available" ? "ok" : caps.avail === "unavailable" ? "bad" : "warn");
     diag("img", "Image input", caps.img ? "supported" : "no", caps.img ? "ok" : "warn"); diag("audio", "Audio input", caps.audio ? "supported" : "no", caps.audio ? "ok" : "warn");
     diag("params", "topK / temperature", caps.params ? "params() ok" : "not exposed", caps.params ? "ok" : "warn");
@@ -913,11 +970,15 @@
     if (caps.avail === "available") { setBadge("model installed", "ok"); await startModel(); if (!again) boot2(); else syncPanel(); }
     else if (caps.avail === "downloadable" || caps.avail === "downloading") {
       setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
-      banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div><b>Download Gemini Nano</b><br>Chrome keeps one copy on your device, shared between sites. It’s a one-time download (several GB), then works offline. Use an unmetered connection.</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "resume" : "download") + "</button>");
+      var hfe = S.engine && S.engine.engine === "hf", mob = HFModels.device.mobile;
+      banner("warn", '<i class="bi bi-cloud-arrow-down"></i><div>' + (hfe
+        ? "<b>Download " + esc(S.engine.model) + "</b><br>An open model that runs entirely in this browser" + (mob ? " — it works on phones" : "") + ". One-time download of about " + HFModels.fmtBytes(S.engine.size) + " from huggingface.co, saved in your browser, then it works offline. " + (mob ? "Use Wi‑Fi if you can. " : "") + 'Pick another model under <a href="#" data-open-model>Model → Engine</a>.'
+        : "<b>Download Gemini Nano</b><br>Chrome keeps one copy on your device, shared between sites. It’s a one-time download (several GB), then works offline. Use an unmetered connection.") + '</div><button class="btn btn-p btn-sm" id="g-dl" type="button"><i class="bi bi-download"></i> ' + (caps.avail === "downloading" ? "resume" : "download") + "</button>");
       $("#g-dl").addEventListener("click", async function () { await startModel(); boot2(); });
+      var om = $("[data-open-model]", ui.banner); if (om) om.addEventListener("click", function (e) { e.preventDefault(); setTab("model"); document.body.classList.add("g-set-open"); });
     } else {
       setBadge("unavailable on this device", "bad"); lock(true);
-      banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>LanguageModel.availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + '</div><button class="btn btn-sm" id="g-again" type="button"><i class="bi bi-arrow-repeat"></i> check again</button>'); bannerWire();
+      banner("bad", '<i class="bi bi-cpu"></i><div><b>Chrome says this device can’t run it.</b> You can still read and export saved chats. <code>availability()</code> returned <code>unavailable</code> — usually the hardware or disk requirements aren’t met, or the model component isn’t enabled:' + reqList() + helpBlock() + '</div><button class="btn btn-sm" id="g-again" type="button"><i class="bi bi-arrow-repeat"></i> check again</button>'); bannerWire();
       $("#g-again").addEventListener("click", function () { init(true); });
     }
   }

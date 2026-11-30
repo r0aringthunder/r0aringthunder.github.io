@@ -72,3 +72,4 @@
 
 .nano-go[hidden], .nano-again[hidden] { display: none !important; }
 .nano-tile { min-width: 0; } .nano-tile span { overflow-wrap: anywhere; }
+.nano-optin .nano-size{opacity:.7;font-weight:400;margin-left:4px}

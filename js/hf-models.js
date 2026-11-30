@@ -1,0 +1,79 @@
+/* HFModels — the catalog of models the page can run in the browser with Transformers.js, what the device can handle,
+   and what is already cached. Weights come from huggingface.co the first time and live in the browser's Cache API after
+   that (cache name "transformers-cache"), so a model is downloaded once and then works offline.
+
+   Sizes are the real ONNX weight files (measured from the Hub, Nov 2026): `webgpu` entries use fp16-activation q4 weights,
+   `wasm` entries use the 8-bit quantized file that runs on any CPU. */
+(function () {
+  "use strict";
+  var M = window.HFModels = {};
+  M.LIB = "https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2";   // pinned
+  M.CACHE = "transformers-cache";
+  var MB = 1e6;
+
+  // kind: llm (chat) | vlm (looks at images) | asr (speech to text)
+  M.catalog = [
+    { id: "onnx-community/SmolLM2-135M-Instruct-ONNX", kind: "llm", name: "SmolLM2 135M", blurb: "Smallest and fastest. Short, simple answers.", mobile: true, ctx: 2048, webgpu: { dtype: "q4f16", bytes: 117 * MB }, wasm: { dtype: "q8", bytes: 136 * MB } },
+    { id: "onnx-community/SmolLM2-360M-Instruct-ONNX", kind: "llm", name: "SmolLM2 360M", blurb: "Best balance for phones. Decent everyday answers.", mobile: true, ctx: 4096, recommendMobile: true, webgpu: { dtype: "q4f16", bytes: 272 * MB }, wasm: { dtype: "q8", bytes: 363 * MB } },
+    { id: "onnx-community/Qwen2.5-0.5B-Instruct", kind: "llm", name: "Qwen2.5 0.5B", blurb: "Stronger reasoning and instruction following. Multilingual.", mobile: false, ctx: 4096, recommendDesktop: true, webgpu: { dtype: "q4f16", bytes: 483 * MB }, wasm: { dtype: "q8", bytes: 512 * MB } },
+    { id: "onnx-community/gemma-3-1b-it-ONNX", kind: "llm", name: "Gemma 3 1B", blurb: "Google's small model. Higher quality, bigger download.", mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 763 * MB }, wasm: { dtype: "q8", bytes: 1526 * MB } },
+    { id: "onnx-community/Llama-3.2-1B-Instruct-ONNX", kind: "llm", name: "Llama 3.2 1B", blurb: "Meta's small model. Good general chat on a desktop GPU.", mobile: false, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 1090 * MB }, wasm: { dtype: "q8", bytes: 1237 * MB } },
+    { id: "HuggingFaceTB/SmolVLM-256M-Instruct", kind: "vlm", name: "SmolVLM 256M", blurb: "Looks at images and describes or answers questions about them. Experimental.", mobile: true, ctx: 4096, webgpu: { dtype: "q4f16", bytes: 189 * MB }, wasm: { dtype: "q8", bytes: 260 * MB } },
+    { id: "onnx-community/whisper-tiny.en", kind: "asr", name: "Whisper tiny (English)", blurb: "Turns voice clips into text so any chat model can use them.", mobile: true, wasm: { dtype: "q8", bytes: 41 * MB }, webgpu: { dtype: "q8", bytes: 41 * MB } },
+    { id: "onnx-community/whisper-base", kind: "asr", name: "Whisper base (multilingual)", blurb: "More accurate, and speaks many languages.", mobile: false, wasm: { dtype: "q8", bytes: 77 * MB }, webgpu: { dtype: "q8", bytes: 77 * MB } }
+  ];
+  /** Models the visitor added by id (Hugging Face ONNX text-generation repos). Sizes are unknown until downloaded. */
+  M.addCustom = function (ids) {
+    (ids || []).forEach(function (id) { if (!M.byId(id)) M.catalog.push({ id: id, kind: "llm", name: id.split("/").pop(), blurb: "Added by you.", mobile: false, ctx: 4096, custom: true, webgpu: { dtype: "q4f16", bytes: 0 }, wasm: { dtype: "q8", bytes: 0 } }); });
+  };
+  M.byId = function (id) { return M.catalog.filter(function (m) { return m.id === id; })[0] || null; };
+  M.ofKind = function (k) { return M.catalog.filter(function (m) { return m.kind === k; }); };
+
+  /* ---------- what this device can do ---------- */
+  M.device = { webgpu: false, mobile: false, memoryGB: null, checked: false };
+  M.detect = async function () {
+    if (M.device.checked) return M.device;
+    var d = M.device; d.checked = true;
+    d.mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) || matchMedia("(pointer: coarse)").matches && innerWidth < 900;
+    d.memoryGB = navigator.deviceMemory || null;                       // Chrome only, capped at 8
+    try { if (navigator.gpu) { var a = await navigator.gpu.requestAdapter(); d.webgpu = !!a; d.fp16 = !!(a && a.features && a.features.has("shader-f16")); } } catch (e) { d.webgpu = false; }
+    return d;
+  };
+  /** Which runtime a model should use here: WebGPU when the browser has it (and fp16 for the q4f16 weights), else WASM on the CPU. */
+  M.plan = function (model, prefDevice) {
+    var d = M.device, gpu = prefDevice === "webgpu" ? d.webgpu : prefDevice === "wasm" ? false : d.webgpu && d.fp16 !== false;
+    var cfg = gpu ? model.webgpu : model.wasm; return { device: gpu ? "webgpu" : "wasm", dtype: cfg.dtype, bytes: cfg.bytes };
+  };
+  M.recommend = function () {
+    var d = M.device, llms = M.ofKind("llm");
+    return (d.mobile ? llms.filter(function (m) { return m.recommendMobile; })[0] : llms.filter(function (m) { return m.recommendDesktop; })[0]) || llms[0];
+  };
+  M.fmtBytes = function (n) { return n >= 1e9 ? (n / 1e9).toFixed(2).replace(/0$/, "") + " GB" : Math.round(n / 1e6) + " MB"; };
+
+  /* ---------- cache: what is downloaded, how big, delete ---------- */
+  function modelOf(url) { var m = /huggingface\.co\/([^/]+\/[^/]+)\/resolve\//.exec(url); return m ? m[1] : null; }
+  /** { "<model id>": bytes } for everything in the cache. */
+  M.cached = async function () {
+    var out = {}; if (!window.caches) return out;
+    try {
+      var c = await caches.open(M.CACHE), keys = await c.keys();
+      await Promise.all(keys.map(async function (rq) {
+        var id = modelOf(rq.url); if (!id) return; var r = await c.match(rq), n = +(r && r.headers.get("content-length")) || 0;
+        if (!n && r) { try { n = (await r.clone().blob()).size; } catch (e) {} }
+        out[id] = (out[id] || 0) + n;
+      }));
+    } catch (e) {}
+    return out;
+  };
+  M.isCached = async function (id) { var c = await M.cached(); return (c[id] || 0) > 1e6; };
+  M.remove = async function (id) {
+    if (!window.caches) return 0; var n = 0;
+    try { var c = await caches.open(M.CACHE), keys = await c.keys(); await Promise.all(keys.map(function (rq) { if (modelOf(rq.url) === id) { n++; return c.delete(rq); } })); } catch (e) {}
+    return n;
+  };
+  M.storage = async function () {
+    try { var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null, p = navigator.storage && navigator.storage.persisted ? await navigator.storage.persisted() : false; return { usage: e && e.usage || 0, quota: e && e.quota || 0, persisted: p }; }
+    catch (x) { return { usage: 0, quota: 0, persisted: false }; }
+  };
+  M.persist = function () { return navigator.storage && navigator.storage.persist ? navigator.storage.persist() : Promise.resolve(false); };
+})();
