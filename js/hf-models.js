@@ -110,6 +110,67 @@
     catch (e) { return false; }
   };
 
+  /* ---------- WebLLM (MLC): GPU-only models, compiled for WebGPU ----------
+     A second way to run models, next to Transformers.js. WebLLM's own cache holds the weights ("webllm/model" in the Cache API); this file only
+     lists the few models offered, what a device needs to hold one, and what is already downloaded. Sizes are the real files on the Hub (Nov 2026);
+     `vram` is what WebLLM says the model needs once loaded. Models with a q4f16 build need the GPU feature "shader-f16"; the rest fall back to q4f32. */
+  var WL = M.WL = { LIB: "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.89/+esm", MODEL_CACHE: "webllm/model", CONFIG_CACHE: "webllm/config", REC: "gnano:wl-saved" };   // pinned
+  M.wlCatalog = [
+    { id: "SmolLM2-360M-Instruct", name: "SmolLM2 360M", blurb: "Tiny and quick. Short, simple answers.", mobile: true, recommendMobile: true, ctx: 4096, bytes: 207 * MB, f16: "SmolLM2-360M-Instruct-q4f16_1-MLC", f32: "SmolLM2-360M-Instruct-q4f32_1-MLC", vram16: 376, vram32: 580 },
+    { id: "Llama-3.2-1B-Instruct", name: "Llama 3.2 1B", blurb: "Meta’s small model. A good first pick for everyday chat.", mobile: true, recommendDesktop: true, ctx: 4096, bytes: 705 * MB, f16: "Llama-3.2-1B-Instruct-q4f16_1-MLC", f32: "Llama-3.2-1B-Instruct-q4f32_1-MLC", vram16: 879, vram32: 1129 },
+    { id: "gemma3-1b-it", name: "Gemma 3 1B", blurb: "Google’s small model. Needs a GPU with 16-bit support.", mobile: false, ctx: 4096, bytes: 602 * MB, f16: "gemma3-1b-it-q4f16_1-MLC", f32: null, vram16: 711 },
+    { id: "Qwen2.5-1.5B-Instruct", name: "Qwen2.5 1.5B", blurb: "Strong instruction following for its size. Multilingual.", mobile: false, ctx: 4096, bytes: 880 * MB, f16: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC", f32: "Qwen2.5-1.5B-Instruct-q4f32_1-MLC", vram16: 1630, vram32: 1889 },
+    { id: "gemma-2-2b-it", name: "Gemma 2 2B", blurb: "Google’s model. Natural writing and good answers.", mobile: false, ctx: 4096, bytes: 1493 * MB, f16: "gemma-2-2b-it-q4f16_1-MLC", f32: "gemma-2-2b-it-q4f32_1-MLC", vram16: 1895, vram32: 2509 },
+    { id: "Llama-3.2-3B-Instruct", name: "Llama 3.2 3B", blurb: "Noticeably smarter. Wants a desktop GPU.", mobile: false, ctx: 4096, bytes: 1817 * MB, f16: "Llama-3.2-3B-Instruct-q4f16_1-MLC", f32: "Llama-3.2-3B-Instruct-q4f32_1-MLC", vram16: 2264, vram32: 2952 },
+    { id: "Phi-4-mini-instruct", name: "Phi-4 mini", blurb: "Microsoft’s model. Good at reasoning and code.", mobile: false, ctx: 4096, bytes: 2180 * MB, f16: "Phi-4-mini-instruct-q4f16_1-MLC", f32: "Phi-4-mini-instruct-q4f32_1-MLC", vram16: 3438, vram32: 4221 },
+    { id: "Llama-3.1-8B-Instruct", name: "Llama 3.1 8B", blurb: "The most capable here. Needs a strong GPU (about 5 GB of video memory).", mobile: false, ctx: 4096, bytes: 4527 * MB, f16: "Llama-3.1-8B-Instruct-q4f16_1-MLC", f32: "Llama-3.1-8B-Instruct-q4f32_1-MLC", vram16: 5001, vram32: 6101 }
+  ];
+  M.wlById = function (id) { return M.wlCatalog.filter(function (m) { return m.id === id; })[0] || null; };
+  /** Which build of a model this GPU runs: the 16-bit one when "shader-f16" exists (smaller, faster), otherwise the 32-bit one if there is one. */
+  M.wlPlan = function (m) {
+    var f16 = M.device.fp16 !== false, id = f16 ? m.f16 : (m.f32 || null);
+    return { modelId: id, bytes: m.bytes, vram: f16 ? m.vram16 : m.vram32 || 0, device: "webgpu" };
+  };
+  M.wlFit = function (m, plan) {
+    var d = M.device, g = d.memoryGB;
+    if (!d.webgpu) return { level: "block", why: "Needs WebGPU, which this browser doesn’t have." };
+    if (!plan.modelId) return { level: "block", why: "Needs a GPU with 16-bit support, which this one lacks." };
+    if (d.mobile && plan.vram > 1200) return { level: "block", why: "Too large for a phone — it could crash this tab." };
+    if (d.mobile && plan.vram > 800) return { level: "warn", why: "Heavy for a phone. Keep this screen on and close other apps." };
+    if (g && g <= 4 && plan.vram > 2000) return { level: "block", why: "Needs more memory than this device is likely to have free." };
+    if (plan.vram > 4000) return { level: "warn", why: "Needs about " + (plan.vram / 1000).toFixed(1) + " GB of video memory. Close other tabs first." };
+    return { level: "ok", why: "" };
+  };
+  M.wlRecommend = function () {
+    var d = M.device, l = M.wlCatalog, pick = (d.mobile ? l.filter(function (m) { return m.recommendMobile; })[0] : l.filter(function (m) { return m.recommendDesktop; })[0]) || l[0];
+    if (M.wlFit(pick, M.wlPlan(pick)).level === "block") pick = l.filter(function (m) { return M.wlFit(m, M.wlPlan(m)).level !== "block"; })[0] || l[0];
+    return pick;
+  };
+  function wlRecs() { try { return JSON.parse(localStorage.getItem(WL.REC) || "{}") || {}; } catch (e) { return {}; } }
+  function wlSetRecs(r) { try { localStorage.setItem(WL.REC, JSON.stringify(r)); } catch (e) {} }
+  var wlPrefix = function (modelId) { return "https://huggingface.co/mlc-ai/" + modelId + "/resolve/main/"; };
+  M.wlMarkCached = function (id, bytes) { var r = wlRecs(); r[id] = bytes || r[id] || 1; wlSetRecs(r); };
+  /** { "<model id>": bytes } for fully downloaded WebLLM models: a small record written when a load finishes, checked against the cache's key list.
+      (The weight files are never read to measure them.) */
+  M.wlCached = async function () {
+    var r = wlRecs(), out = {}, dirty = false, urls = [];
+    if (window.caches) { try { urls = (await (await caches.open(WL.MODEL_CACHE)).keys()).map(function (k) { return k.url; }); } catch (e) {} }
+    Object.keys(r).forEach(function (id) {
+      var m = M.wlById(id), pre = m && [m.f16, m.f32].filter(Boolean).map(wlPrefix);
+      if (pre && urls.some(function (u) { return pre.some(function (p) { return u.indexOf(p) === 0; }); })) out[id] = r[id]; else { delete r[id]; dirty = true; }
+    });
+    if (dirty) wlSetRecs(r); return out;
+  };
+  M.wlIsCached = async function (id) { return !!(await M.wlCached())[id]; };
+  M.wlRemove = async function (id) {
+    var m = M.wlById(id), n = 0, r = wlRecs(); delete r[id]; wlSetRecs(r); if (!m || !window.caches) return 0;
+    var pre = [m.f16, m.f32].filter(Boolean).map(wlPrefix);
+    for (var cn of [WL.MODEL_CACHE, WL.CONFIG_CACHE]) {
+      try { var c = await caches.open(cn), keys = await c.keys(); await Promise.all(keys.map(function (rq) { if (pre.some(function (p) { return rq.url.indexOf(p) === 0; })) { n++; return c.delete(rq); } })); } catch (e) {}
+    }
+    return n;
+  };
+
   /* ---------- the connection: is there really a network right now? ----------
      `navigator.onLine` only knows whether a network interface is up: it says "online" behind a dead Wi-Fi or a captive portal. So it can
      only prove we are offline; to prove we are online a tiny HEAD request is made. Non-GET requests are never handled by the service worker,
@@ -132,30 +193,31 @@
 
   /* ---------- offline: is everything needed to start with no network on this device? ---------- */
   M.SHELL = "wdm-shell-v3"; M.VENDOR = "wdm-vendor-v1";   // the service worker's caches (sw.js)
-  var WARM = "gnano:engine-warm";
+  var WARM = "gnano:engine-warm", WARM_WL = "gnano:engine-warm-wl";
+  M.markWarmWL = function () { try { if (navigator.serviceWorker && navigator.serviceWorker.controller) localStorage.setItem(WARM_WL, WL.LIB); } catch (e) {} };
   /** Remembers that the model runtime has run once while the service worker was in charge, which is what puts its files in the offline copy. */
   M.markWarm = function () { try { if (navigator.serviceWorker && navigator.serviceWorker.controller) localStorage.setItem(WARM, M.LIB); } catch (e) {} };
   /** { sw, app, fonts, engine, persisted, models } — each true when that part works offline right now. */
   M.offline = async function () {
-    var o = { sw: false, app: false, fonts: false, engine: false, persisted: false, models: {} };
+    var o = { sw: false, app: false, fonts: false, engine: false, wlEngine: false, persisted: false, models: {}, wlModels: {} };
     try { o.sw = !!(navigator.serviceWorker && navigator.serviceWorker.controller); } catch (e) {}
-    try { o.app = !!(await caches.match("/ai", { cacheName: M.SHELL })) && !!(await caches.match("/js/gemini.js", { cacheName: M.SHELL, ignoreSearch: true })) && !!(await caches.match("/js/hf-worker.js", { cacheName: M.SHELL, ignoreSearch: true })); } catch (e) {}
+    try { o.app = !!(await caches.match("/ai", { cacheName: M.SHELL })) && !!(await caches.match("/js/gemini.js", { cacheName: M.SHELL, ignoreSearch: true })) && !!(await caches.match("/js/hf-worker.js", { cacheName: M.SHELL, ignoreSearch: true })) && !!(await caches.match("/js/webllm-worker.js", { cacheName: M.SHELL, ignoreSearch: true })); } catch (e) {}
     try {
-      var ks = await (await caches.open(M.VENDOR)).keys(), lib = ks.some(function (k) { return /@huggingface\/transformers@/.test(k.url); });
-      o.fonts = ks.some(function (k) { return /bootstrap-icons/.test(k.url); }); o.engine = lib && localStorage.getItem(WARM) === M.LIB;
+      var ks = await (await caches.open(M.VENDOR)).keys(), lib = ks.some(function (k) { return /@huggingface\/transformers@/.test(k.url); }), wl = ks.some(function (k) { return /@mlc-ai\/web-llm@/.test(k.url); });
+      o.fonts = ks.some(function (k) { return /bootstrap-icons/.test(k.url); }); o.engine = lib && localStorage.getItem(WARM) === M.LIB; o.wlEngine = wl && localStorage.getItem(WARM_WL) === WL.LIB;
     } catch (e) {}
     try { o.persisted = (await M.storage()).persisted; } catch (e) {}
-    try { o.models = await M.cached(); } catch (e) {}
+    try { o.models = await M.cached(); o.wlModels = await M.wlCached(); } catch (e) {}
     return o;
   };
   /** Has the service worker fetch the app and (optionally) the model runtime now, instead of waiting for them to be used. Resolves with its report, or null. */
-  M.precache = function (engine) {
+  M.precache = function (engine, wl) {
     return new Promise(function (res) {
       if (!navigator.serviceWorker) return res(null);
       var done = false, to = setTimeout(function () { if (!done) { done = true; res(null); } }, 90000);
       navigator.serviceWorker.ready.then(function (reg) {
         navigator.serviceWorker.addEventListener("message", function h(e) { if (e.data && e.data.type === "precached") { navigator.serviceWorker.removeEventListener("message", h); if (!done) { done = true; clearTimeout(to); res(e.data); } } });
-        (reg.active || navigator.serviceWorker.controller).postMessage({ type: "precache", engine: !!engine });
+        (reg.active || navigator.serviceWorker.controller).postMessage({ type: "precache", engine: !!engine, wl: !!wl });
       }, function () { if (!done) { done = true; res(null); } });
     });
   };

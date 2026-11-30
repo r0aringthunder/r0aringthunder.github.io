@@ -728,6 +728,8 @@
   }
   /* ---------- Model tab: which engine, which model, downloads and storage ---------- */
   var HFM = window.HFModels, eng = window.NanoEngine, rowProg = {};
+  /** Models that live in this tab and are downloaded (Transformers.js or WebLLM), as opposed to Chrome's own. */
+  function ownModel(i) { return !!i && (i.engine === "hf" || i.engine === "webllm"); }
   async function switchEngine() {
     eng.refresh(); S.live.forEach(function (v, id) { drop(id); }); S.ready = false; booted2 = false; lock(true); await init(true); renderChat();
   }
@@ -748,10 +750,10 @@
   /** What it takes to start with no connection, as a checklist: the app, the model and its runtime, and the browser's promise to keep them.
       It redraws itself in place (see drawOffline) so saving never re-renders the whole sheet under the reader's finger. */
   function offlineCard(o, info, conf) {
-    var hf = info.engine === "hf", mid = hf && conf.llm, busy = !!(S.off && S.off.busy), cold = HFM.isOffline(), rows = [
+    var wlE = info.engine === "webllm", hf = ownModel(info), mid = hf && conf.llm, busy = !!(S.off && S.off.busy), cold = HFM.isOffline(), rows = [
       ["App, icons and fonts", o.app && o.fonts, o.sw ? "not saved yet" : "reload once so it can be saved"],
-      hf ? ["Model files", !!o.models[mid], "download the model below"] : ["Model", true, "built into Chrome"],
-      hf ? ["Model runtime", o.engine, o.sw ? "reload once while online" : "reload once, then start the model online"] : null,
+      hf ? ["Model files", wlE ? !!o.wlModels[eng.wlConf().model] : !!o.models[mid], "download the model below"] : ["Model", true, "built into Chrome"],
+      hf ? ["Model runtime", wlE ? o.wlEngine : o.engine, o.sw ? "reload once while online" : "reload once, then start the model online"] : null,
       ["Kept by the browser", o.persisted, "it may clear things when space is low"]
     ].filter(Boolean), ready = rows.every(function (r) { return r[1]; });
     var icon = busy ? '<span class="g-mini-spin"></span>' : '<i class="bi bi-' + (cold ? "wifi-off" : ready ? "check2-circle" : "cloud-arrow-down") + '"></i>';
@@ -771,23 +773,24 @@
     if (!(await HFM.probe(true))) { toast("You’re offline — connect to the internet first."); drawOffline(); return; }
     S.off = { busy: true, step: "Asking the browser to keep your data…" }; drawOffline();
     var kept = await HFM.persist(); S.off.step = "Saving the app, fonts and icons…"; drawOffline();
-    var hf = S.engine && S.engine.engine === "hf", r = await Promise.race([HFM.precache(hf), new Promise(function (res) { setTimeout(function () { res(null); }, 60000); })]);
+    var wlE = S.engine && S.engine.engine === "webllm", hf = ownModel(S.engine), r = await Promise.race([HFM.precache(hf && !wlE, wlE), new Promise(function (res) { setTimeout(function () { res(null); }, 60000); })]);
     S.off = { busy: false }; var o = await HFM.offline(); await drawOffline();
-    toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : o.app && (!hf || o.engine) && kept ? "Saved. This now works with no connection." : o.app && hf && !o.engine ? "App saved. Reload this page once while online to finish the model runtime." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it.");
+    toast(!r ? "Couldn’t reach the offline copy — reload this page once and try again." : o.app && (!hf || (wlE ? o.wlEngine : o.engine)) && kept ? "Saved. This now works with no connection." : o.app && hf && !(wlE ? o.wlEngine : o.engine) ? "App saved. Reload this page once while online to finish the model runtime." : kept ? "Saved for offline use." : "Saved, but the browser hasn’t promised to keep it.");
   }
   async function renderEngine() {
     var box = $("#g-modelmenu"); if (!box || box.hidden || !HFM || !eng) return; await HFM.detect();
     var body = $(".g-sheet-body", box), keep = body ? body.scrollTop : 0, open = {}; $$("details", box).forEach(function (x) { open[x.dataset.k] = x.open; });
-    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), st = await HFM.storage(), off = await HFM.offline(), d = HFM.device, chromeOK = typeof window.LanguageModel !== "undefined";
-    var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"]].map(function (m) { var off = m[0] === "chrome" && !chromeOK; return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '"' + (off ? " disabled title=\"Not available in this browser\"" : "") + ">" + m[1] + "</button>"; }).join("");
-    var now = info.engine === "chrome" ? "Chrome’s built-in Gemini Nano" : info.engine === "hf" ? esc(info.model) + " · " + (info.device === "webgpu" ? "GPU" : "CPU") : "No model available";
+    var mode = eng.mode(), info = S.engine || await eng.info(), conf = eng.hfConf(), cached = await HFM.cached(), wlCached = await HFM.wlCached(), wlSel = mode === "webllm" ? eng.wlConf().model : null, st = await HFM.storage(), off = await HFM.offline(), d = HFM.device, chromeOK = typeof window.LanguageModel !== "undefined";
+    var seg = [["auto", "Auto"], ["chrome", "Chrome AI"], ["hf", "In-browser"], ["webllm", "WebLLM"]].map(function (m) { var off = m[0] === "chrome" ? !chromeOK : m[0] === "webllm" ? !d.webgpu : false; return '<button type="button" data-mode="' + m[0] + '" class="' + (mode === m[0] ? "on" : "") + '"' + (off ? " disabled title=\"" + (m[0] === "chrome" ? "Not available in this browser" : "Needs WebGPU, which this browser doesn’t have") + "\"" : "") + ">" + m[1] + "</button>"; }).join("");
+    var now = info.engine === "chrome" ? "Chrome’s built-in Gemini Nano" : ownModel(info) ? esc(info.model) + " · " + (info.engine === "webllm" ? "WebLLM · " : "") + (info.device === "webgpu" ? "GPU" : "CPU") : "No model available";
     var h = '<div class="g-sheet-h"><div><b>Models</b><small>' + (d.mobile ? "Phone" : "Computer") + (d.webgpu ? " · WebGPU" : " · CPU only") + (d.memoryGB ? " · ≥" + d.memoryGB + " GB" : "") + '</small></div><button type="button" class="ibtn" data-close aria-label="Close"><i class="bi bi-x-lg"></i></button></div>' +
       '<div class="g-sheet-body"><div class="g-now"><i class="bi bi-' + (info.engine === "chrome" ? "cpu" : "box") + '"></i><div><small>Running now</small><b>' + now + "</b></div></div>" +
       offlineCard(off, info, conf) +
       (eng.crashNote ? '<p class="g-note warn"><i class="bi bi-exclamation-triangle"></i> ' + esc(eng.crashNote) + "</p>" : "") +
       (sheet.dl && d.mobile ? '<p class="g-note"><i class="bi bi-phone"></i> Keep this screen on while it downloads. If you leave, it picks up where it stopped.</p>' : "") +
-      '<div class="g-seg" role="group" aria-label="Engine">' + seg + '</div><p class="g-set-d">' + (mode === "auto" ? "Auto uses Chrome’s own model when this browser has one, otherwise an open model that runs in this tab." : mode === "chrome" ? "Chrome manages and downloads this model itself." : "Open models from Hugging Face, saved in this browser and used offline. Nothing you type leaves your device.") + "</p>" +
+      '<div class="g-seg" role="group" aria-label="Engine">' + seg + '</div><p class="g-set-d">' + (mode === "auto" ? "Auto uses Chrome’s own model when this browser has one, otherwise an open model that runs in this tab." : mode === "chrome" ? "Chrome manages and downloads this model itself." : mode === "webllm" ? "WebLLM runs bigger models on your graphics card. Needs WebGPU and plenty of video memory; models are saved in this browser and used offline. Nothing you type leaves your device." : "Open models from Hugging Face, saved in this browser and used offline. Nothing you type leaves your device.") + "</p>" +
       '<div class="g-tg"><span>Chat models</span></div><div class="g-rows">' + HFM.ofKind("llm").filter(function (m) { return !m.custom; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div>" +
+      (d.webgpu ? '<div class="g-tg"><span>WebLLM models</span><em>GPU</em></div><div class="g-rows">' + HFM.wlCatalog.map(function (m) { return wlRowHtml(m, wlSel, wlCached, d); }).join("") + "</div>" : "") +
       (HFM.ofKind("llm").some(function (m) { return m.custom; }) ? '<div class="g-tg"><span>Your models</span></div><div class="g-rows">' + HFM.ofKind("llm").filter(function (m) { return m.custom; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div>" : "") +
       '<details data-k="media"' + (open.media ? " open" : "") + '><summary>Image &amp; voice models</summary><div class="g-rows">' + HFM.catalog.filter(function (m) { return m.kind === "vlm" || m.kind === "asr"; }).map(function (m) { return rowHtml(m, conf, cached, d); }).join("") + "</div></details>" +
       '<details data-k="adv"' + (open.adv ? " open" : "") + '><summary>Advanced &amp; storage</summary><div class="g-adv"><label for="s-hf-device">Run on</label><select id="s-hf-device"><option value="auto">Auto (GPU if available)</option><option value="webgpu">GPU (WebGPU)</option><option value="wasm">CPU (WebAssembly)</option></select>' +
@@ -796,7 +799,7 @@
     box.querySelector(".g-sheet-card").innerHTML = h; var nb = $(".g-sheet-body", box); nb.scrollTop = keep;
     $("#s-hf-device").value = conf.device;
     $("[data-close]", box).addEventListener("click", closeModelMenu);
-    $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { if (b.dataset.mode === mode) return; eng.setPref("engine", b.dataset.mode); S.autoDl = b.dataset.mode !== "chrome"; switchEngine().then(renderEngine); renderEngine(); }); });
+    $$("[data-mode]", box).forEach(function (b) { b.addEventListener("click", function () { if (b.dataset.mode === mode) return; eng.setPref("engine", b.dataset.mode); S.autoDl = b.dataset.mode !== "chrome" && b.dataset.mode !== "webllm";   /* WebLLM models are big: ask first */ switchEngine().then(renderEngine); renderEngine(); }); });
     $("#s-hf-device").addEventListener("change", function () { eng.setHfConf({ device: this.value }); eng.stopWorker(); switchEngine().then(renderEngine); });
     $("#s-hf-add").addEventListener("click", function () {
       if (HFM.isOffline()) { toast("You’re offline — a new model has to be downloaded, so it needs a connection."); return; }
@@ -806,6 +809,14 @@
     wireOffline();
     var pb = $("#s-hf-persist"); if (pb) pb.addEventListener("click", function () { HFM.persist().then(function (ok) { toast(ok ? "Your browser will keep the models." : "The browser declined — it may clear them when space is low."); renderEngine(); }); });
     $$(".g-r", box).forEach(function (row) {
+      if (row.dataset.eng === "wl") {
+        var wid = row.dataset.id, wm = HFM.wlById(wid), wu = $("[data-act=use]", row), wg = $("[data-act=get]", row), wd = $("[data-act=del]", row), wc = $("[data-act=cancel]", row);
+        if (wu) wu.addEventListener("click", function () { selectWL(wid); });
+        if (wg) wg.addEventListener("click", function () { selectWL(wid); });
+        if (wc) wc.addEventListener("click", function () { if (S.createCtl) S.createCtl.abort(); else eng.stopWL(); sheet.dl = null; renderEngine(); });
+        if (wd) wd.addEventListener("click", async function () { eng.stopWL(); await HFM.wlRemove(wid); toast(wm.name + " removed."); renderEngine(); });
+        return;
+      }
       var id = row.dataset.id, kind = row.dataset.kind, m = HFM.byId(id), go = function (a) { var b = $("[data-act=" + a + "]", row); if (b) b.click(); };
       var use = $("[data-act=use]", row), get = $("[data-act=get]", row), del = $("[data-act=del]", row), cancel = $("[data-act=cancel]", row);
       if (use) use.addEventListener("click", function () { selectModel(id, kind); });
@@ -813,6 +824,22 @@
       if (cancel) cancel.addEventListener("click", function () { if (S.createCtl) S.createCtl.abort(); else eng.stopWorker(); sheet.dl = null; renderEngine(); });
       if (del) del.addEventListener("click", async function () { eng.stopWorker(); await HFM.remove(id); toast(m.name + " removed."); renderEngine(); });
     });
+  }
+  /** A WebLLM model row: same look as the others; the build (16-bit or 32-bit) is picked for this GPU. */
+  function wlRowHtml(m, sel, cached, d) {
+    var plan = HFM.wlPlan(m), fit = HFM.wlFit(m, plan), isSel = sel === m.id, have = (cached[m.id] || 0) > 1e6, busy = sheet.dl && sheet.dl.id === m.id, block = fit.level === "block";
+    var rec = m.recommendMobile && d.mobile || m.recommendDesktop && !d.mobile;
+    var act = busy ? '<button type="button" class="g-pill-btn" data-act="cancel">Cancel</button>'
+      : block ? '<span class="g-pill-btn dis">' + (plan.modelId ? "Too large" : "Not supported") + "</span>"
+      : have ? (isSel ? '<span class="g-pill-btn on"><i class="bi bi-check2"></i> In use</span>' : '<button type="button" class="g-pill-btn" data-act="use">Use</button>')
+      : '<button type="button" class="g-pill-btn pri" data-act="get"' + (HFM.isOffline() ? ' disabled title="Needs a connection"' : "") + '><i class="bi bi-download"></i> ' + HFM.fmtBytes(m.bytes) + "</button>";
+    return '<div class="g-r' + (isSel ? " on" : "") + (block ? " block" : "") + '" data-id="' + esc(m.id) + '" data-kind="llm" data-eng="wl"><div class="g-r-main"><div class="g-r-t"><b>' + esc(m.name) + "</b>" + (rec ? '<u class="pick">recommended</u>' : "") + (have ? '<u class="ok">saved</u>' : "") + "</div><small>" + esc(block || fit.level === "warn" ? fit.why : m.blurb) + '</small><div class="g-r-meta"><span>' + HFM.fmtBytes(m.bytes) + "</span><span>GPU · " + (plan.vram ? "~" + (plan.vram / 1000).toFixed(1) + " GB" : "—") + "</span>" + (have && !isSel && !busy ? '<button type="button" class="g-link" data-act="del">remove</button>' : "") + "</div>" +
+      '<div class="g-r-prog"' + (busy ? "" : " hidden") + '><i style="width:' + (busy ? Math.round(sheet.dl.pct * 100) : 0) + '%"></i></div>' + (busy ? '<div class="g-r-pt">' + dlText() + "</div>" : "") + '</div><div class="g-r-act">' + act + "</div></div>";
+  }
+  /** One tap: choose a WebLLM model, and fetch it first if it isn't on this device yet. */
+  async function selectWL(id) {
+    if (!(await HFM.wlIsCached(id)) && !(await HFM.probe(true))) { toast("You’re offline — that model isn’t on this device yet. Connect once to download it."); renderEngine(); return; }
+    eng.setWlConf({ model: id }); eng.setPref("engine", "webllm"); S.autoDl = true; S.closeOnReady = true; await switchEngine(); renderEngine();
   }
   /** One tap: choose the model, and fetch it first if it isn't on this device yet. */
   async function selectModel(id, kind) {
@@ -844,7 +871,7 @@
       $(".arc", b).style.strokeDashoffset = String(C * (1 - S.loadPct)); $("span", b).textContent = (S.loadPct > 0 ? "Loading " + pct + "%" : "Loading…"); return;
     }
     delete b.dataset.ld;
-    var auto = eng.mode() === "auto", hf = S.engine && S.engine.engine === "hf";
+    var auto = eng.mode() === "auto", hf = ownModel(S.engine);
     b.innerHTML = '<i class="bi bi-' + (hf ? "box" : "cpu") + '"></i><span>' + (auto ? "<em>Auto</em> · " : "") + esc(modelName()) + (hf && S.engine.device === "webgpu" ? " · GPU" : hf ? " · CPU" : "") + '</span><i class="bi bi-chevron-up"></i>';
   }
   /** Loading a model you already have: no card. The composer itself shows it (ring on the model chip, hairline on the box), and you can keep typing. */
@@ -1067,7 +1094,7 @@
     else { banner(); beginInline(); }
     S.createCtl = new AbortController(); var cx = $("#g-dl-cancel"); if (cx) cx.addEventListener("click", function () { S.createCtl.abort(); });
     // If Chrome is slow to bring the model up (common right after a hard refresh), say so and offer a clean restart.
-    var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); var hfe = S.engine && S.engine.engine === "hf"; if (t && !S.ready) t.textContent = hfe ? "Still loading — bigger models take a little while to start…" : "Taking longer than usual — Chrome may still be loading the model…"; if (c && !hfe) c.textContent = "restart"; }, 12000);
+    var slow = setTimeout(function () { var t = $("#g-load-t"), c = $("#g-dl-cancel"); var hfe = ownModel(S.engine); if (t && !S.ready) t.textContent = hfe ? "Still loading — bigger models take a little while to start…" : "Taking longer than usual — Chrome may still be loading the model…"; if (c && !hfe) c.textContent = "restart"; }, 12000);
     try {
       await ensureSession(S.chat, function (loaded) {
         var p = Math.max(0, Math.min(1, loaded > 1 ? loaded / 100 : loaded)), bar = $("#g-dl-bar"), tx = $("#g-dl-txt"), ti = $("#g-load-t");
@@ -1093,8 +1120,8 @@
     }
     S.engine = await NanoEngine.info(); caps.api = true; drawModelBtn();
     if (window.HFModels) HFModels.persist();   // ask quietly on every start (an installed app is usually granted it): downloaded models must never be cleared to make room
-    diag("api", "Engine", S.engine.engine === "chrome" ? "Chrome Gemini Nano" : S.engine.engine === "hf" ? S.engine.model + " · " + S.engine.device : "none", S.engine.engine ? "ok" : "bad");
-    if (S.engine.engine === "hf") diag("gpu", "WebGPU", HFModels.device.webgpu ? "yes" : "no — CPU", HFModels.device.webgpu ? "ok" : "warn");
+    diag("api", "Engine", S.engine.engine === "chrome" ? "Chrome Gemini Nano" : ownModel(S.engine) ? S.engine.model + " · " + (S.engine.engine === "webllm" ? "WebLLM · " : "") + S.engine.device : "none", S.engine.engine ? "ok" : "bad");
+    if (ownModel(S.engine)) diag("gpu", "WebGPU", HFModels.device.webgpu ? "yes" : "no — CPU", HFModels.device.webgpu ? "ok" : "warn");
     var TXT = { expectedInputs: [{ type: "text", languages: ["en"] }], expectedOutputs: [{ type: "text", languages: ["en"] }] };
     banner("", '<div class="g-spin"></div><div><b>Checking the on-device model…</b></div>');
     caps.avail = await availabilityRetry(TXT);
@@ -1109,7 +1136,7 @@
     if (caps.avail === "available") { setBadge("model installed", "ok"); await startModel(); if (!again) boot2(); else syncPanel(); }
     else if (caps.avail === "downloadable" || caps.avail === "downloading") {
       setBadge(caps.avail === "downloading" ? "downloading model…" : "model not downloaded", "warn"); lock(true);
-      var hfe = S.engine && S.engine.engine === "hf", mob = HFModels.device.mobile;
+      var hfe = ownModel(S.engine), mob = HFModels.device.mobile;
       var empty = !S.chat || !S.chat.messages.length; document.body.classList.toggle("g-setup-on", empty);
       var what = hfe ? S.engine.model : "Gemini Nano", size = hfe ? HFModels.fmtBytes(S.engine.size) : "a few GB";
       banner(empty ? "setup" : "warn", empty

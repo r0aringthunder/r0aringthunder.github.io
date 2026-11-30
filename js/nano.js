@@ -138,7 +138,7 @@
   /* ---------- a tiny "enable on-device AI" opt-in (first use downloads the model, so it needs a click) ---------- */
   function optIn(host, label, done) {
     var b = document.createElement("button"); b.type = "button"; b.className = "nano-optin"; b.innerHTML = '<i class="bi bi-stars"></i> ' + esc(label); host.appendChild(b);
-    if (window.NanoEngine && window.HFModels) NanoEngine.info().then(function (i) { if (i && i.engine === "hf" && i.size && !b.disabled) b.innerHTML += ' <small class="nano-size">· ' + HFModels.fmtBytes(i.size) + " one-time, from " + esc(i.source) + "</small>"; }).catch(function () {});
+    if (window.NanoEngine && window.HFModels) NanoEngine.info().then(function (i) { if (i && (i.engine === "hf" || i.engine === "webllm") && i.size && !b.disabled) b.innerHTML += ' <small class="nano-size">· ' + HFModels.fmtBytes(i.size) + " one-time, from " + esc(i.source) + "</small>"; }).catch(function () {});
     b.addEventListener("click", async function () {
       b.disabled = true; b.innerHTML = '<span class="nano-spin"></span> Preparing the model…';
       try { var s = await Nano.create({ onProgress: function (p) { b.innerHTML = '<span class="nano-spin"></span> Downloading the model… ' + Math.round(p * 100) + "%"; } }); b.remove(); done(s); }

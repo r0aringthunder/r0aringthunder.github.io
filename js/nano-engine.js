@@ -3,6 +3,8 @@
      chrome   Chrome's built-in Gemini Nano (the Prompt API, `LanguageModel`). Desktop Chrome only.
      hf       Open models from Hugging Face run by Transformers.js in a Web Worker (WebGPU, or WASM on the CPU).
               Works in any modern browser — including phones.
+     webllm   MLC's WebLLM in its own Web Worker: bigger models compiled for WebGPU (Llama, Gemma, Phi, Qwen…), with the decoder
+              itself constrained to a JSON Schema. GPU only, and only used when the visitor picks it — Auto never starts it.
 
    `window.NanoLM` has the same shape as Chrome's `LanguageModel` (availability / create / params) and always talks to the
    active engine, so the chat, the tool loop, compaction and the site components work unchanged on either. The `hf` sessions
@@ -74,7 +76,7 @@
       try { worker().postMessage(msg, transfer || []); } catch (e) { delete W.pending[id]; rej(e); }
     });
   }
-  E.interrupt = function () { try { W.w && W.w.postMessage({ type: "interrupt" }); } catch (e) {} };
+  E.interrupt = function () { try { W.w && W.w.postMessage({ type: "interrupt" }); } catch (e) {} try { WLW.w && WLW.w.postMessage({ type: "interrupt" }); } catch (e) {} };
   E.stopWorker = function () { if (W.w) { try { W.w.terminate(); } catch (e) {} W.w = null; W.pending = {}; W.loaded = {}; W.loading = 0; } };
 
   /* ---------- which model is selected, and loading it ---------- */
@@ -201,7 +203,13 @@
     this._alive(); var self = this; (msgs || []).forEach(function (m) { self.hist.push(self._h(norm(m.role, m.content))); });
     this.contextUsage = await this._count(this._msgs()); if (this.contextUsage > this.contextWindow) throw dom("QuotaExceededError", "That doesn't fit in the model's context.", { requested: this.contextUsage, contextWindow: this.contextWindow });
   };
-  HFSession.prototype.clone = async function () { this._alive(); var c = new HFSession({}, this.model); c.sys = this.sys; c.hist = this.hist.slice(); c.temp = this.temp; c.topK = this.topK; c.sample = this.sample; c.contextUsage = this.contextUsage; return c; };
+  HFSession.prototype.clone = async function () { this._alive(); var c = new this.constructor({}, this.model); c.sys = this.sys; c.hist = this.hist.slice(); c.temp = this.temp; c.topK = this.topK; c.sample = this.sample; c.contextUsage = this.contextUsage; return c; };
+
+  /** The one step that differs per engine: turn the prepared messages into reply text. */
+  HFSession.prototype._gen = async function (msgs, params, prefill, constraint, signal, onDelta) {
+    return (await call({ type: "generate", messages: msgs, params: params, prefill: prefill }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, null, signal)).text;
+  };
+  HFSession.prototype._llmLoaded = function () { return !!W.loaded.llm; };
 
   /** Runs one turn. `onDelta(text)` is called as text arrives (not used when the reply must satisfy a constraint). */
   HFSession.prototype._run = async function (input, o, onDelta) {
@@ -222,7 +230,7 @@
         await ensureWithConsent("vlm", signal);
         out = (await call({ type: "vlm", image: turn.images[0], prompt: userText, params: params }, function (m) { if (m.type === "token" && !constraint && onDelta) onDelta(m.text); }, null, signal)).text;
       } else {
-        out = (await call({ type: "generate", messages: pending, params: params, prefill: prefill }, function (m) { if (m.type === "token" && !constraint && onDelta) onDelta(m.text); }, null, signal)).text;
+        out = await this._gen(pending, params, prefill, constraint, signal, !constraint && onDelta ? onDelta : null);
       }
       if (signal && signal.aborted) throw dom("AbortError", "Aborted");
       text = (prefill || "") + out;
@@ -232,7 +240,7 @@
     }
     if (constraint && onDelta) onDelta(text);
     this.hist.push({ role: "user", content: turn.text + note + (turn.images.length ? "\n[" + turn.images.length + " image(s) were attached]" : "") }, { role: "assistant", content: text });
-    if (!(turn.images.length && !W.loaded.llm)) this.contextUsage = await this._count(this._msgs());   // never fetch the chat model just to count tokens after a picture question
+    if (!(turn.images.length && !this._llmLoaded())) this.contextUsage = await this._count(this._msgs());   // never fetch the chat model just to count tokens after a picture question
     return text;
   };
   HFSession.prototype.prompt = function (input, o) { return this._run(input, o, null); };
@@ -265,23 +273,141 @@
     params: function () { return Promise.resolve({ defaultTopK: 40, maxTopK: 100, defaultTemperature: 0.7, maxTemperature: 2 }); }
   };
 
+
+  /* ---------- WebLLM: its own worker, its own models, the same session shape ---------- */
+  var WLW = { w: null, seq: 0, pending: {}, loading: 0, loaded: "", ctx: 4096, ratio: 3.4 };   // ratio: characters per token, learned from WebLLM's own usage numbers
+  var WL_GUARD = "gnano:wl-loading";
+  E.wlWorkerUrl = function () {
+    if (window.__WL_WORKER__) return window.__WL_WORKER__;
+    var s = document.querySelector('script[src*="nano-engine.js"]'), v = s && s.src.indexOf("?") > -1 ? s.src.split("?")[1] : "";
+    return "/js/webllm-worker.js" + (v ? "?" + v : "");
+  };
+  function wlWorker() {
+    if (WLW.w) return WLW.w;
+    log("cdn.jsdelivr.net", "WebLLM runtime (code only)");
+    var w = new Worker(E.wlWorkerUrl(), { type: "module" });
+    w.onmessage = function (ev) { var p = WLW.pending[ev.data.id]; if (p) p(ev.data); };
+    w.onerror = function (ev) {
+      var err = new Error("Couldn’t start WebLLM" + (ev && ev.message ? ": " + ev.message : ". Are you offline?"));
+      Object.keys(WLW.pending).forEach(function (id) { var p = WLW.pending[id]; delete WLW.pending[id]; p({ type: "error", message: err.message, name: "NetworkError" }); });
+      try { w.terminate(); } catch (e) {} if (WLW.w === w) { WLW.w = null; WLW.loaded = ""; }
+    };
+    return (WLW.w = w);
+  }
+  function wlCall(msg, on, signal) {
+    return new Promise(function (res, rej) {
+      var id = ++WLW.seq; msg.id = id;
+      function onAbort() {
+        if (msg.type === "generate") { try { WLW.w && WLW.w.postMessage({ type: "interrupt" }); } catch (e) {} }
+        else if (msg.type === "load") { E.stopWL(); rej(dom("AbortError", "Download cancelled")); }   // finished files stay cached; the rest is picked up next time
+      }
+      if (signal) { if (signal.aborted) return rej(dom("AbortError", "Aborted")); signal.addEventListener("abort", onAbort, { once: true }); }
+      WLW.pending[id] = function (m) {
+        if (m.type === "error") { delete WLW.pending[id]; var e = new Error(m.message); e.name = m.name || "Error"; rej(e); }
+        else if (m.type === "done" || m.type === "ready") { delete WLW.pending[id]; res(m); }
+        else if (on) on(m);
+      };
+      try { wlWorker().postMessage(msg); } catch (e) { delete WLW.pending[id]; rej(e); }
+    });
+  }
+  E.stopWL = function () { if (WLW.w) { try { WLW.w.terminate(); } catch (e) {} } WLW.w = null; WLW.pending = {}; WLW.loaded = ""; WLW.loading = 0; };
+  /** The model chosen for WebLLM, always one this device can hold. */
+  E.wlConf = function () {
+    var c = pref("wl", {}) || {}, m = c.model && HF.wlById(c.model) || HF.wlRecommend();
+    if (HF.device.checked && HF.wlFit(m, HF.wlPlan(m)).level === "block") m = HF.wlRecommend();
+    return { model: m.id };
+  };
+  E.setWlConf = function (patch) { setPref("wl", Object.assign({}, pref("wl", {}), patch)); E.refresh(); };
+  /** Loads the chosen model onto the GPU (downloading it first if needed); `progress(0..1)` reports it. */
+  E.wlEnsure = async function (progress, signal) {
+    await HF.detect(); var c = E.wlConf(), m = HF.wlById(c.model), plan = HF.wlPlan(m), pm = { id: m.id, name: m.name, kind: "llm" };
+    if (!plan.modelId) throw dom("NotSupportedError", m.name + " needs a GPU feature this device doesn’t have.");
+    if (WLW.loaded === plan.modelId && WLW.w) return { model: m, plan: plan };
+    var cached = await HF.wlIsCached(m.id);
+    if (!cached) HF.persist();
+    if (!cached && !(await HF.probe(true))) throw dom("NetworkError", "You’re offline — " + m.name + " hasn’t been downloaded to this device yet, so it needs a connection once. Downloaded models work with no connection at all.");
+    if (!cached) { log("huggingface.co", "downloading " + m.name + " (" + HF.fmtBytes(m.bytes) + ") — saved in your browser"); log("raw.githubusercontent.com", "GPU program for " + m.name); }
+    var wake = null; try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+    WLW.loading++; emit("loading", { kind: "llm", model: pm, cached: cached });
+    try { localStorage.setItem(WL_GUARD, JSON.stringify({ id: m.id })); } catch (e) {}   // still here on the next visit = the tab died while loading
+    try {
+      var pend = null, tmr = 0;
+      function flushP() { tmr = 0; var x = pend; pend = null; if (!x) return; if (progress) progress(x.loaded || 0); emit("progress", { kind: "llm", model: pm, loaded: x.loaded || 0, bytes: (x.loaded || 0) * m.bytes, total: m.bytes }); }
+      try { var r = await wlCall({ type: "load", model: plan.modelId }, function (x) { if (x.type === "progress") { pend = x; if (!tmr) tmr = setTimeout(flushP, 120); } }, signal); WLW.ctx = r.ctx || 4096; }
+      finally { if (tmr) clearTimeout(tmr); flushP(); }
+      WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.markWarmWL(); HF.persist(); if (!cached) emit("cached", { model: pm });
+    } finally { WLW.loading = Math.max(0, WLW.loading - 1); try { localStorage.removeItem(WL_GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
+    return { model: m, plan: plan };
+  };
+  /* Crash guard, as above: a marker is set while a WebLLM model loads and is still there on the next visit if the tab died (usually out of GPU memory). */
+  document.addEventListener("visibilitychange", function () { if (document.visibilityState !== "hidden") return; try { var g = JSON.parse(localStorage.getItem(WL_GUARD) || "null"); if (g) { g.bg = 1; localStorage.setItem(WL_GUARD, JSON.stringify(g)); } } catch (e) {} });
+  (function () {
+    if (!HF_OK) return; var g; try { g = JSON.parse(localStorage.getItem(WL_GUARD) || "null"); localStorage.removeItem(WL_GUARD); } catch (e) { g = null; }
+    if (!g) return; var m = HF.wlById(g.id), nm = m ? m.name : "a model";
+    if (g.bg) { E.crashNote = "The download of " + nm + " was interrupted when the page left the screen. Keep this page open (and the device awake) while it downloads — it picks up where it stopped."; return; }
+    var c = pref("wl", {}) || {}; c.model = HF.wlCatalog[0].id; setPref("wl", c); if (pref("engine", "auto") === "webllm") setPref("engine", "auto");
+    E.crashNote = "Loading " + nm + " crashed this tab — most likely the GPU ran out of memory. WebLLM is off and the smallest model is selected; pick a smaller one under Models, or close other tabs first.";
+  })();
+
+  /** A session on the GPU. Everything but turning messages into text is inherited: history, compaction hooks, constraints, prefill, voice and picture input. */
+  function WLSession(o, model) { HFSession.call(this, o, model); }
+  WLSession.prototype = Object.create(HFSession.prototype); WLSession.prototype.constructor = WLSession;
+  WLSession.prototype._llmLoaded = function () { return true; };
+  /** WebLLM doesn't expose its tokenizer to the page, so the count is an estimate, corrected by the real figure WebLLM reports after each reply. */
+  WLSession.prototype._count = async function (msgs, gen) { var n = 0; msgs.forEach(function (m) { n += String(m.content || "").length + 12; }); return Math.ceil(n / WLW.ratio) + (gen ? 4 : 0); };
+  WLSession.prototype._gen = async function (msgs, params, prefill, constraint, signal, onDelta) {
+    var model = HF.wlById(E.wlConf().model);
+    if (!WLW.loaded || !WLW.w) { var plan = HF.wlPlan(model); if (!(WLW.loaded === plan.modelId) && !(await HF.wlIsCached(model.id)) && !(await E.consent(model, { bytes: model.bytes }))) throw dom("NotSupportedError", model.name + " isn't downloaded."); await E.wlEnsure(null, signal); }
+    var out = msgs.map(function (m) { return { role: m.role, content: m.content }; });
+    if (prefill) { var last = out[out.length - 1]; last.content += "\n\nBegin your reply with exactly: " + prefill; }   // WebLLM can't continue a half-written reply, so ask for it
+    var chars = 0; out.forEach(function (m) { chars += String(m.content).length + 12; });
+    var p = { temperature: params.do_sample ? params.temperature : 0, top_p: params.top_p, max_tokens: params.max_new_tokens, repetition_penalty: params.repetition_penalty }, r;
+    try { r = await wlCall({ type: "generate", messages: out, params: p, schema: constraint && !(constraint instanceof RegExp) ? JSON.stringify(constraint) : null }, function (m) { if (m.type === "token" && onDelta) onDelta(m.text); }, signal); }
+    catch (e) { if (e && e.name === "ContextWindowSizeExceededError") throw dom("QuotaExceededError", "The input is too large for the model's context window.", { requested: this.contextUsage, contextWindow: this.contextWindow }); throw e; }
+    if (r.usage && r.usage.prompt_tokens > 20) WLW.ratio = Math.max(1.5, Math.min(8, WLW.ratio * 0.5 + (chars / r.usage.prompt_tokens) * 0.5));
+    var text = r.text; if (prefill && text.indexOf(prefill) === 0) text = text.slice(prefill.length); return text;
+  };
+
+  var wl = {
+    name: "webllm", label: "WebLLM (WebGPU)",
+    present: function () { return HF_OK && typeof Worker !== "undefined" && !!navigator.gpu; },
+    usable: async function () { if (!this.present()) return false; await HF.detect(); return HF.device.webgpu; },
+    availability: async function (o) {
+      if (!(await this.usable())) return "unavailable";
+      var types = ((o && o.expectedInputs) || []).map(function (x) { return x.type; });
+      if (types.indexOf("image") > -1 || types.indexOf("audio") > -1) return hf.availability(o);   // pictures and voice clips use the small helper models
+      var m = HF.wlById(E.wlConf().model); if (!HF.wlPlan(m).modelId) return "unavailable";
+      if (WLW.loading) return "downloading"; return (await HF.wlIsCached(m.id)) ? "available" : "downloadable";
+    },
+    create: async function (o) {
+      o = o || {}; var monitor = null; if (o.monitor) { var fs = []; monitor = { addEventListener: function (t, f) { if (t === "downloadprogress") fs.push(f); } }; o.monitor(monitor); monitor.fire = function (p) { fs.forEach(function (f) { f({ loaded: p }); }); }; }
+      await HF.detect(); var c = E.wlConf(), types = (o.expectedInputs || []).map(function (x) { return x.type; }), model = HF.wlById(c.model);
+      var lazy = o.lazyLLM && types.indexOf("image") > -1 && !(await HF.wlIsCached(c.model));   // a picture-only session shouldn't drag the chat model in too
+      if (!lazy) await E.wlEnsure(function (p) { monitor && monitor.fire(p); }, o.signal);
+      return new WLSession(o, model);
+    },
+    params: function () { return Promise.resolve({ defaultTopK: 40, maxTopK: 100, defaultTemperature: 0.7, maxTemperature: 2 }); }
+  };
+
   /* ---------- choosing the engine ---------- */
-  E.chrome = chrome; E.hf = hf;
+  E.chrome = chrome; E.hf = hf; E.wl = wl;
   E.mode = function () { return HF_OK ? pref("engine", "auto") : "chrome"; };
   var resolved = null;
   E.refresh = function () { resolved = null; };
+  function settle(p) { return p.then(function (e) { if (e !== wl && (WLW.w || WLW.loaded)) E.stopWL(); return e; }); }   // another engine took over: give the GPU memory back
   /** Chrome's model if it has one (waiting out the moment after a reload when it can briefly say "unavailable"), else the in-browser engine. */
   E.resolve = function () {
     if (resolved) return resolved;
-    return (resolved = (async function () {
+    return (resolved = settle((async function () {
       var mode = E.mode();
       if (mode === "chrome" && chrome.present()) return chrome;
       if (mode === "hf" && hf.present()) return hf;
+      if (mode === "webllm" && await wl.usable()) return wl;
       if (chrome.present()) {
         for (var i = 0, waits = [0, 500, 1400, 3000]; i < waits.length; i++) { if (waits[i]) await sleep(waits[i]); try { if ((await chrome.availability(TXT)) !== "unavailable") return chrome; } catch (e) {} }
       }
       return hf.present() ? hf : null;
-    })());
+    })()));
   };
   E.supported = function () { return chrome.present() || hf.present(); };
   /** What the UI says about the engine in use: name, model, how big a download would be. */
@@ -289,6 +415,7 @@
     var eng = await E.resolve(); await HF.detect();
     if (!eng) return { engine: null, label: "No on-device AI available" };
     if (eng === chrome) return { engine: "chrome", label: chrome.label, model: "Gemini Nano", size: null, source: "Chrome" };
+    if (eng === wl) { var wm = HF.wlById(E.wlConf().model), wp = HF.wlPlan(wm); return { engine: "webllm", label: wl.label, model: wm.name, id: wp.modelId, size: wm.bytes, device: "webgpu", dtype: /q4f16/.test(wp.modelId || "") ? "q4f16" : "q4f32", source: "huggingface.co" }; }
     var c = E.hfConf(), m = HF.byId(c.llm), plan = HF.plan(m, c.device);
     return { engine: "hf", label: hf.label, model: m.name, id: m.id, size: plan.bytes, device: plan.device, dtype: plan.dtype, source: "huggingface.co" };
   };
