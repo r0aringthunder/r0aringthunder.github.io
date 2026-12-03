@@ -6,7 +6,7 @@
   var P = "gnano:v1:", mem = {}, persistent = true;
 
   function rd(k, d) {
-    try { var v = persistent ? localStorage.getItem(P + k) : mem[P + k]; return v == null ? d : JSON.parse(v); } catch (e) { return d; }
+    try { var v = persistent || !(P + k in mem) ? localStorage.getItem(P + k) : mem[P + k]; return v == null ? d : JSON.parse(v); } catch (e) { return d; }
   }
   function wr(k, v) {
     var s = JSON.stringify(v);
@@ -62,7 +62,7 @@
       wr("index", idx);
       return ok;
     },
-    remove: function (id) { rm("chat:" + id); wr("index", this.index().filter(function (x) { return x.id !== id; })); },
+    remove: function (id) { rm("chat:" + id); wr("index", this.index().filter(function (x) { return x.id !== id; })); Store.media.delChat(id); },
 
     prefs: function () { return rd("prefs", {}); },
     setPref: function (k, v) { var p = rd("prefs", {}); p[k] = v; wr("prefs", p); },
@@ -92,7 +92,7 @@
       });
       return n;
     },
-    clear: function () { keys().forEach(rm); mem = {}; }
+    clear: function () { keys().forEach(rm); mem = {}; Store.media.clear(); }
   };
 
   /* ---------- attachments: the ORIGINAL files, untouched ----------

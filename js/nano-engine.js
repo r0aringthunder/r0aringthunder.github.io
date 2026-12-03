@@ -90,8 +90,17 @@
   E.setHfConf = function (patch) { setPref("hf", Object.assign({}, pref("hf", {}), patch)); E.refresh(); };
   W.loaded = {};
   function cfgFor(kind) { var c = E.hfConf(); return kind === "llm" ? c.llm : kind === "vlm" ? c.vlm : c.asr; }
+  var hfFlight = {};   // kind -> a load in progress, keyed by model id: asking again for the same model joins it instead of starting a second one that would race the first in the shared worker
+  E.ensure = function (kind, progress, signal) {
+    var id = cfgFor(kind), fl = hfFlight[kind];
+    if (fl && fl.id === id) { if (progress) fl.fns.push(progress); return fl.p; }
+    var f = hfFlight[kind] = { id: id, fns: progress ? [progress] : [] };
+    f.p = ensureOne(kind, function (v) { f.fns.forEach(function (fn) { try { fn(v); } catch (e) {} }); }, signal)
+      .then(function (r) { if (hfFlight[kind] === f) delete hfFlight[kind]; return r; }, function (e) { if (hfFlight[kind] === f) delete hfFlight[kind]; throw e; });
+    return f.p;
+  };
   /** Loads a model into the worker (downloading it first if needed); `progress(0..1)` reports the download. */
-  E.ensure = async function (kind, progress, signal) {
+  async function ensureOne(kind, progress, signal) {
     await HF.detect(); var id = cfgFor(kind), model = id && HF.byId(id); if (!model) throw dom("NotSupportedError", "No " + kind + " model is selected.");
     var c = E.hfConf(), plan = HF.plan(model, c.device), key = kind + "|" + id + "|" + plan.device + "|" + plan.dtype;
     if (W.loaded[kind] === key) return { model: model, plan: plan };
@@ -114,7 +123,7 @@
       if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
         // Some GPUs / drivers turn 4-bit fp16 models into noise. Ask for a few words; if the reply isn't text, run this model on the CPU instead.
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
-        if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); try { caches.open(HF.CACHE).then(function (ch) { return ch.delete("https://huggingface.co/" + id + "/resolve/main/onnx/model_" + plan.dtype + ".onnx"); }); } catch (x) {} /* the GPU weights are useless on this device: free the space */ E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return E.ensure(kind, progress, signal); }
+        if (!ok) { var cc = pref("hf", {}) || {}; cc.gpuBad = (cc.gpuBad || []).filter(function (z) { return z !== id; }).concat([id]); setPref("hf", cc); delete W.loaded[kind]; E.stopWorker(); E.refresh(); try { caches.open(HF.CACHE).then(function (ch) { return ch.delete("https://huggingface.co/" + id + "/resolve/main/onnx/model_" + plan.dtype + ".onnx"); }); } catch (x) {} /* the GPU weights are useless on this device: free the space */ E.crashNote = model.name + " produced garbled text on this GPU, so it now runs on the CPU (slower, but correct)."; log("this device", "GPU output check failed for " + model.name + " — switched to CPU"); return ensureOne(kind, progress, signal); }
       }
     } catch (e) { emit("failed", { kind: kind, model: model }); throw hfFriendly(e, model, plan); }
     finally { W.loading = Math.max(0, W.loading - 1); try { localStorage.removeItem(GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }

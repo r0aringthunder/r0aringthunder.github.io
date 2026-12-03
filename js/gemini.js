@@ -243,13 +243,13 @@
   function toolIdeas(chat) { if (!toolsOn(chat)) return []; var l = NanoTools.available(chat.settings.tools.enabled).filter(function (t) { return TOOL_IDEAS[t.name]; }), out = []; while (l.length && out.length < 3) out.push(TOOL_IDEAS[l.splice(Math.floor(Math.random() * l.length), 1)[0].name]); return out; }
   function emptyState() {
     var p = persona(S.chat.persona) || PERSONAS[0];
-    var e = el("div", "g-empty", '<div class="g-orb"></div><h2>Gemini Nano <span class="acc">· ' + esc(p.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Chats are saved in this browser only.' + (caps.img ? " Attach photos" : "") + (caps.audio ? (caps.img ? " or record audio" : " Record audio") : "") + (caps.img || caps.audio ? " to ask about them." : "") + '</p><div class="g-ideas"></div>');
+    var e = el("div", "g-empty", '<div class="g-orb"></div><h2>VII <span class="acc">· ' + esc(p.name.toLowerCase()) + '</span></h2><p class="muted">Runs on your device. Chats are saved in this browser only.' + (caps.img ? " Attach photos" : "") + (caps.audio ? (caps.img ? " or record audio" : " Record audio") : "") + (caps.img || caps.audio ? " to ask about them." : "") + '</p><div class="g-ideas"></div>');
     p.ideas.slice(0, toolsOn(S.chat) ? 1 : 3).concat(toolIdeas(S.chat)).forEach(function (t) { var b = el("button", "g-idea", esc(t)); b.type = "button"; b.addEventListener("click", function () { send(t); }); $(".g-ideas", e).appendChild(b); });
     ui.log.appendChild(e);
   }
   function msgNode(m, idx) {
     var d = el("div", "g-msg " + (m.role === "user" ? "user" : "ai") + (m.kind === "context" ? " ctx" : "") + (m.error ? " err" : "") + (m.game ? " game" : ""));
-    d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : m.game ? "game" : "nano") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
+    d.innerHTML = '<div class="g-av">' + (m.kind === "context" ? "ctx" : m.role === "user" ? "you" : m.game ? "game" : "vii") + '</div><div class="g-body"></div>'; d.dataset.i = idx;
     fillBody($(".g-body", d), m, true); return d;
   }
   /* ---------- tool calls: the cards shown above an answer ---------- */
@@ -441,7 +441,7 @@
       var um = { id: Store.uid(), role: "user", text: text, t: Date.now(), kind: "chat", media: media, files: fileAtts.map(function (f) { return { name: f.name, size: f.size, text: f.text, truncated: f.truncated }; }) };
       if (!opts.retry) { chat.messages.push(um); } else um = opts.retry;
       ui.log.appendChild(msgNode(um, chat.messages.indexOf(um)));
-      var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">nano</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
+      var abody = $(".g-body", ui.log.appendChild(el("div", "g-msg ai", '<div class="g-av">vii</div><div class="g-body"><span class="g-typing"><i></i><i></i><i></i></span></div>')));
       toBottom(true); ui.input.value = ""; ui.input.style.height = ""; S.atts = []; drawAtts();
       if (chat.titleAuto && chat.messages.length === 1) setTitle(text.replace(/\s+/g, " ").slice(0, 42), true);
       save(chat);
@@ -600,9 +600,9 @@
     } catch (e) { toast(e && e.name === "QuotaExceededError" ? "That doesn’t fit in the context." : "Couldn’t append: " + ((e && e.message) || e)); }
   }
   function toMarkdown(chat) {
-    var out = ["# " + chat.title, "", "_Gemini Nano · " + new Date(chat.updated).toLocaleString() + "_", ""];
+    var out = ["# " + chat.title, "", "_VII · " + new Date(chat.updated).toLocaleString() + "_", ""];
     if (chat.summary) out.push("> **Summary of compacted messages:** " + chat.summary.replace(/\n/g, " "), "");
-    chat.messages.forEach(function (m) { if (m.compacted) return; out.push("**" + (m.kind === "context" ? "Context" : m.role === "user" ? "You" : "Nano") + ":**", "", m.json ? "```json\n" + m.json + "\n```" : m.text, ""); });
+    chat.messages.forEach(function (m) { if (m.compacted) return; out.push("**" + (m.kind === "context" ? "Context" : m.role === "user" ? "You" : "VII") + ":**", "", m.json ? "```json\n" + m.json + "\n```" : m.text, ""); });
     return out.join("\n");
   }
 
@@ -1239,7 +1239,7 @@
     $("#g-scrim").addEventListener("click", closePanels);
     $("#g-btn-md").addEventListener("click", function () { dl((S.chat.title || "chat").replace(/[^\w-]+/g, "-") + ".md", toMarkdown(S.chat), "text/markdown"); });
     $("#g-btn-branch").addEventListener("click", branch);
-    $("#g-export-all").addEventListener("click", function () { dl("gemini-chats-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(Store.exportAll(), null, 2), "application/json"); });
+    $("#g-export-all").addEventListener("click", function () { dl("vii-chats-" + new Date().toISOString().slice(0, 10) + ".json", JSON.stringify(Store.exportAll(), null, 2), "application/json"); });
     $("#g-import-btn").addEventListener("click", function () { $("#g-import").click(); });
     $("#g-import").addEventListener("change", function () {
       var f = this.files[0]; this.value = ""; if (!f) return;

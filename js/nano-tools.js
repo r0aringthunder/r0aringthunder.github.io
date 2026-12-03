@@ -130,7 +130,7 @@
         return out;
       } },
     { name: "wikipedia", group: "web", net: "en.wikipedia.org", icon: "globe2", description: "Look a topic up on Wikipedia and get the opening summary.",
-      args: { query: arg("string", "the topic, e.g. Gemini Nano or Hammond, Louisiana") },
+      args: { query: arg("string", "the topic, e.g. large language models or Hammond, Louisiana") },
       run: async function (a, ctx) {
         var s = await netFetch("en.wikipedia.org", "search: " + a.query, "https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=" + enc(a.query) + "&srlimit=1&format=json&origin=*", ctx.signal);
         var hit = s.query && s.query.search && s.query.search[0]; if (!hit) return "Wikipedia has nothing for “" + a.query + "”.";
@@ -279,7 +279,7 @@
     Object.keys(tool.args).forEach(function (k) {
       var spec = tool.args[k], v = a[k];
       if (v === undefined || v === null || v === "") { if (spec.required) throw new Error("Missing “" + k + "”."); return; }
-      if (tool.name === "calculator" && k === "expression" && !/^[\d\s+\-*/^%().,a-z]+$/i.test(String(v))) throw new Error("That isn’t a calculation."); if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, spec.max || 300);
+      if (tool.name === "calculator" && k === "expression" && !/^[\d\s+\-*/^%().,a-z×÷]+$/i.test(String(v))) throw new Error("That isn’t a calculation."); if (spec.type === "number") { v = +v; if (!isFinite(v)) throw new Error("“" + k + "” must be a number."); } else v = String(v).slice(0, spec.max || 300);
       out[k] = v;
     });
     return out;

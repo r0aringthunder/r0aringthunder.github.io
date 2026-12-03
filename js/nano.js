@@ -31,7 +31,7 @@
     skills: ["Laravel and PHP", "TypeScript and JavaScript", "AWS (EC2, S3, RDS, Lambda, SQS, CloudWatch)", "Docker and CI/CD", "MySQL", "DevOps and security", "code review and mentoring"],
     education: "Hammond High Magnet School (IB World School), diploma, 2013-2017",
     awards: ["Louisiana DECA 1st place (2017)", "customer service certification (2016)", "MS Office Specialist (2013)"],
-    projects: ["southshore.photo", "this portfolio (wdmvii.com), with an on-device Gemini Nano workbench at /ai", "MBG, a map background generator (map.wdmvii.com)", "a PHP wrapper for the Ramp.com API", "status.wdmvii.com", "a personal blog (blog.wdmvii.com)", "open-source work: Laravel 11 upgrades for laravel-chunk-upload and date-range search in mail-tracker"],
+    projects: ["southshore.photo", "this portfolio (wdmvii.com), with an on-device AI workbench (VII) at /ai", "MBG, a map background generator (map.wdmvii.com)", "a PHP wrapper for the Ramp.com API", "status.wdmvii.com", "a personal blog (blog.wdmvii.com)", "open-source work: Laravel 11 upgrades for laravel-chunk-upload and date-range search in mail-tracker"],
     personal: "Has two cats, Sage and Luna, and a dog, Kush, who appear on the team page as the Chief JOY Officer, Chief Fur-nancial Officer and Chief Information Security Officer. Favourite quote: 'Have fun. Do great work. Always be learning.' (John Romero)",
     contact: "Schedule a call at /contact. Resume at /resume, projects at /projects, photography at /photography."
   };
@@ -159,7 +159,7 @@
       var ui = document.createElement("div"); ui.className = "nano-live";
       var vs = Nano.visitor.summary(), fav = vs.favoritePage;
       var chips = [vs.returning ? "visit #" + vs.visits : "first visit"]; if (fav) chips.push("favourite: " + fav.label.toLowerCase());
-      ui.innerHTML = '<div class="nano-head"><span class="nano-badge"><i class="bi bi-stars"></i> on-device · Gemini Nano</span><span class="nano-facts">' + chips.map(function (c) { return "<span>" + esc(c) + "</span>"; }).join("") + "</span></div>" +
+      ui.innerHTML = '<div class="nano-head"><span class="nano-badge"><i class="bi bi-stars"></i> on-device · VII</span><span class="nano-facts">' + chips.map(function (c) { return "<span>" + esc(c) + "</span>"; }).join("") + "</span></div>" +
         '<div class="nano-text" aria-live="polite"><span class="nano-skel"></span><span class="nano-skel s"></span></div><div class="nano-thread"></div>' +
         '<div class="nano-suggest">' + ASK.map(function (q) { return '<button type="button">' + esc(q) + "</button>"; }).join("") + "</div>" +
         '<form class="nano-ask"><input type="text" placeholder="Ask about Will…" aria-label="Ask about Will" autocomplete="off"><button type="submit" aria-label="Ask"><i class="bi bi-arrow-up"></i></button></form>' +
@@ -219,7 +219,7 @@
     if (describeCtl) describeCtl.abort(); describeCtl = null;
     var key = "wdm:describe:" + d.btn.dataset.src, cached = store("sessionStorage", key);
     var box = document.createElement("section"); box.className = "nano-desc"; box.setAttribute("aria-label", "AI description");
-    box.innerHTML = '<div class="nano-dh"><span class="nano-spark"><i class="bi bi-stars"></i></span><div><b>AI description</b><small>on-device · Gemini Nano</small></div></div><button type="button" class="nano-go"><span><i class="bi bi-stars"></i> Describe this photo</span></button><div class="nano-out" aria-live="polite"></div>';
+    box.innerHTML = '<div class="nano-dh"><span class="nano-spark"><i class="bi bi-stars"></i></span><div><b>AI description</b><small>on-device · VII</small></div></div><button type="button" class="nano-go"><span><i class="bi bi-stars"></i> Describe this photo</span></button><div class="nano-out" aria-live="polite"></div>';
     d.meta.appendChild(box); var go = $(".nano-go", box), out = $(".nano-out", box);
     box.addEventListener("click", function (e) {
       var c = e.target.closest(".nano-copy"); if (c) { try { navigator.clipboard.writeText(c.dataset.text); c.classList.add("ok"); c.innerHTML = '<i class="bi bi-check2"></i>'; setTimeout(function () { c.classList.remove("ok"); c.innerHTML = '<i class="bi bi-clipboard"></i>'; }, 1600); } catch (x) {} return; }
@@ -231,7 +231,7 @@
     }
     function done() { clearInterval(stepTimer); if (lb) lb.classList.remove("nano-busy"); }
     async function run() {
-      if (describeCtl) describeCtl.abort(); var ctl = describeCtl = new AbortController(), title = d.btn.dataset.title || "", alt = d.btn.dataset.alt || "";
+      if (describeCtl) describeCtl.abort(); clearInterval(stepTimer); var ctl = describeCtl = new AbortController(), title = d.btn.dataset.title || "", alt = d.btn.dataset.alt || "";
       go.hidden = true; box.classList.add("is-busy"); if (lb) lb.classList.add("nano-busy"); working(st === "available" ? null : "Preparing the model…");
       try {
         var session, mode = "image", blob = null, ist = await Nano.status("image");
