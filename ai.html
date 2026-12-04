@@ -173,6 +173,25 @@ document.addEventListener("wdm:lightbox", …)   describe a photo</div></section
 <script src="/js/hf-models.js?v=20261130123722" defer></script>
 <script src="/js/nano-engine.js?v=20261130123722" defer></script>
 <script src="/js/nano.js?v=20261130123722" defer></script>
-<script src="/js/gemini-store.js?v=20261130123722"></script><script src="/js/nano-media.js?v=20261130123722" defer></script><script src="/js/nano-tools.js?v=20261130123722" defer></script><script src="/js/nano-tool-ui.js?v=20261130123722" defer></script><script src="/js/nano-tools-extra.js?v=20261130123722" defer></script><script src="/js/nano-tool-ui-extra.js?v=20261130123722" defer></script><script src="/js/nano-dungeon.js?v=20261130123722" defer></script><script src="/js/gemini.js?v=20261130123722" defer></script>
+<script src="/js/gemini-store.js?v=20261130123722"></script><script src="/js/nano-media.js?v=20261130123722" defer></script>
+<script>
+/* The agent tool-calling bundle (~224KB) and the main chat controller load after the critical
+   shell has had a chance to paint, instead of competing with it on the main thread during boot.
+   async=false on dynamically created scripts preserves this exact load order while still
+   downloading them in parallel — gemini.js must run last so window.NanoTools etc. already exist
+   by the time it wires up the Agent settings tab. */
+(function () {
+  var v = "?v=20261130123722";
+  var files = ["/js/nano-tools.js", "/js/nano-tool-ui.js", "/js/nano-tools-extra.js", "/js/nano-tool-ui-extra.js", "/js/nano-dungeon.js", "/js/gemini.js"];
+  function next(i) {
+    if (i >= files.length) return;
+    var s = document.createElement("script"); s.src = files[i] + v; s.async = false;
+    s.onload = s.onerror = function () { next(i + 1); };
+    document.head.appendChild(s);
+  }
+  function boot() { next(0); }
+  if ("requestIdleCallback" in window) requestIdleCallback(boot, { timeout: 80 }); else setTimeout(boot, 1);
+})();
+</script>
 </body>
 </html>

@@ -119,7 +119,7 @@
       if (kind === "llm" && W.loaded.llm && W.loaded.llm !== key) { E.stopWorker(); }   // a different chat model: end the worker so the old one's memory is certainly released
       try { await call({ type: "load", kind: kind, model: id, device: plan.device, dtype: plan.dtype, size: plan.bytes }, function (m) { if (m.type === "progress") { if (m.total) got = m.total; pend = m; if (!tmr) tmr = setTimeout(flushP, 120); } }, null, signal); }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
-      W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); HF.markWarm(); HF.persist(); if (!cached) emit("cached", { model: model });
+      W.loaded[kind] = key; HF.markCached(id, got || plan.bytes); HF.markWarm(); HF.persist(); if (kind === "llm") await HF.evictOtherModels(id, false); if (!cached) emit("cached", { model: model });
       if (kind === "llm" && plan.device === "webgpu" && !E.noCanary) {
         // Some GPUs / drivers turn 4-bit fp16 models into noise. Ask for a few words; if the reply isn't text, run this model on the CPU instead.
         var ok = true; try { var cr = await call({ type: "generate", messages: [{ role: "user", content: "Say hello in one short sentence." }], params: { max_new_tokens: 14, do_sample: false } }, null, null, signal); ok = sane(cr.text); } catch (x) { if (x && x.name === "AbortError") throw x; }
@@ -406,7 +406,7 @@
       function flushP() { tmr = 0; var x = pend; pend = null; if (!x) return; if (progress) progress(x.loaded || 0); if (x.phase === "download") HF.wlSetPartial(m.id, x.loaded / 0.9); emit("progress", { kind: "llm", model: pm, loaded: x.loaded || 0, bytes: x.phase === "download" && x.bytes != null ? x.bytes : (x.loaded || 0) * m.bytes, total: x.phase === "download" && x.total ? x.total : m.bytes, phase: x.phase, note: x.note || "" }); }
       try { var r = await wlCall({ type: "load", model: plan.modelId }, function (x) { if (x.type === "progress") { pend = x; if (!tmr || x.note) { clearTimeout(tmr); tmr = setTimeout(flushP, x.note ? 0 : 120); } } }, signal); WLW.ctx = r.ctx || 4096; }
       finally { if (tmr) clearTimeout(tmr); flushP(); }
-      WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.wlSetPartial(m.id, 0); HF.markWarmWL(); HF.persist(); if (!cached) emit("cached", { model: pm });
+      WLW.loaded = plan.modelId; HF.wlMarkCached(m.id, m.bytes); HF.wlSetPartial(m.id, 0); HF.markWarmWL(); HF.persist(); await HF.evictOtherModels(m.id, true); if (!cached) emit("cached", { model: pm });
     } catch (e) { emit("failed", { kind: "llm", model: pm }); throw wlFriendly(e, m, HF.wlPartial()[m.id] || 0); }
     finally { WLW.loading = Math.max(0, WLW.loading - 1); try { localStorage.removeItem(WL_GUARD); } catch (e) {} try { wake && wake.release(); } catch (e) {} }
     return { model: m, plan: plan };

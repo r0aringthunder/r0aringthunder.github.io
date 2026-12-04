@@ -72,11 +72,19 @@
 
   /* ---------- what this device can do ---------- */
   M.cpuBad = [];   // models that failed on the CPU with a missing-operator error (kept in the prefs, set by the engine): from then on they count as GPU-only
-  M.device = { webgpu: false, mobile: false, memoryGB: null, checked: false };
+  M.device = { webgpu: false, mobile: false, phone: false, tablet: false, memoryGB: null, checked: false };
   M.detect = async function () {
     if (M.device.checked) return M.device;
     var d = M.device; d.checked = true;
-    d.mobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent)) || matchMedia("(pointer: coarse)").matches && innerWidth < 900;
+    var ua = navigator.userAgent, iPad = /iPad/i.test(ua), iPadOs = navigator.maxTouchPoints > 1 && /Macintosh/.test(ua), androidTablet = /Android/i.test(ua) && !/Mobile/i.test(ua);
+    // Phone vs. tablet matters here (budgets, picker UI): a tablet is first-class like desktop. Device signals first — UA
+    // tokens and touch capability — not window width, so resizing a desktop browser narrow never mistakes it for a phone.
+    // The screen-size fallback only covers a touch device whose UA gives no useful token, and reads the OS's physical
+    // display (`screen`), not the resizable browser viewport (`innerWidth`).
+    d.phone = /iPhone|iPod/i.test(ua) || (/Android/i.test(ua) && /Mobile/i.test(ua)) ||
+      (!iPad && !iPadOs && !androidTablet && matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 600);
+    d.tablet = !d.phone && (iPad || iPadOs || androidTablet || matchMedia("(pointer: coarse)").matches);
+    d.mobile = d.phone;   // every budget/fit/recommend check below reads "mobile" as the restricted tier; tablets now size like desktop.
     d.memoryGB = navigator.deviceMemory || null;                       // Chrome only, capped at 8
     try { if (navigator.gpu) { var a = await navigator.gpu.requestAdapter(); d.webgpu = !!a; d.fp16 = !!(a && a.features && a.features.has("shader-f16")); } } catch (e) { d.webgpu = false; }
     return d;
@@ -255,6 +263,16 @@
       try { var c = await caches.open(cn), keys = await c.keys(); await Promise.all(keys.map(function (rq) { if (pre.some(function (p) { return rq.url.indexOf(p) === 0; })) { n++; return c.delete(rq); } })); } catch (e) {}
     }
     return n;
+  };
+  /** Phones keep only one chat model cached at a time: a second one just sits there risking the memory budget above was
+      built to avoid. Called right after a model finishes downloading; removes every other cached chat model, in whichever
+      runtime it lives. Image/voice add-on models (vlm/asr) are untouched — they're small and not what's being swapped. */
+  M.evictOtherModels = async function (keepId, keepIsWl) {
+    if (!M.device.mobile) return;
+    var hf = await M.cached();
+    for (var id in hf) { if (keepIsWl || id !== keepId) { var m = M.byId(id); if (m && m.kind === "llm") await M.remove(id); } }
+    var wl = await M.wlCached();
+    for (var wid in wl) { if (!keepIsWl || wid !== keepId) await M.wlRemove(wid); }
   };
 
   /* ---------- the connection: is there really a network right now? ----------
