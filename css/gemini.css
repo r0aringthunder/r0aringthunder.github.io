@@ -1,8 +1,12 @@
 /* /gemini — full-page on-device chat workbench */
 [hidden] { display: none !important; }
 
-/* ---- full-page shell: the site header on top, the app filling the rest of the window ---- */
-body.app-page { height: 100dvh; overflow: hidden; }
+/* ---- full-page shell: the site header on top, the app filling the rest of the window ----
+   100dvh alone isn't enough on iOS Safari: the on-screen keyboard shrinks the visible (visual) viewport
+   without shrinking the layout viewport dvh is computed from, so the chat log and input end up partly
+   below the fold with no way to scroll to them (this shell can't scroll — see overflow: hidden below).
+   --app-vh (set in ai.html from window.visualViewport.height, which does track the keyboard) overrides it. */
+body.app-page { height: 100dvh; height: var(--app-vh, 100dvh); overflow: hidden; }
 body.app-page main { flex: 1; min-height: 0; display: flex; }
 body.app-page .foot { display: none; }
 .g-app { flex: 1; min-width: 0; display: grid; grid-template-columns: 280px minmax(0, 1fr) 340px; overflow: hidden; position: relative; background: var(--panel); }
@@ -346,7 +350,7 @@ html.pwa body { padding-top: env(safe-area-inset-top); }
 /* phone: a full-screen card, the sections as bottom tabs */
 @media (max-width: 640px) {
   .g-sheet:has(.g-sheet-card.mm) { padding: 0; place-items: stretch; }
-  .g-sheet-card.mm { width: 100%; height: 100dvh; border-radius: 0; border: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; animation: gslide .26s cubic-bezier(.2,.9,.3,1); }
+  .g-sheet-card.mm { width: 100%; height: 100dvh; height: var(--app-vh, 100dvh); border-radius: 0; border: 0; grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; animation: gslide .26s cubic-bezier(.2,.9,.3,1); }   /* same keyboard issue as body.app-page above: the "Add by ID" field lives in here */
   .g-sheet-card.mm::before { display: none; } .mm-main { grid-row: 1; padding-top: env(safe-area-inset-top); } .mm-rail { grid-row: 2; flex-direction: row; gap: 0; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); border-right: 0; border-top: 1px solid var(--line); } .mm-rail button { flex: 1; min-height: 52px; }
   .mm-head { padding: 16px 16px 10px; } .mm-head h2 { font-size: 19px; } .mm-body { padding: 0 16px 18px; } .mm-body .g-fchips { margin: 0 -16px; padding: 2px 16px 4px; } .mm-foot { padding: 10px 16px; }
   .mm-tools { padding-bottom: 4px; } .mm-acc > .g-rows { padding: 2px 10px 10px; }

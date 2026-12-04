@@ -13,6 +13,12 @@
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="VII — Will Mercer"><meta name="twitter:description" content="Chat with VII, Will Mercer's on-device AI — runs locally in your browser."><meta name="twitter:image" content="https://wdmvii.com/assets/team/profile.webp">
 <link rel="icon" href="/assets/favicon.ico"><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/assets/pwa/apple-touch-icon.png"><meta name="theme-color" content="#0e1016"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="AI">
 <script>try{if(matchMedia("(display-mode: fullscreen), (display-mode: standalone)").matches||navigator.standalone){if(!/^\/ai\/?$/.test(location.pathname)){location.replace("/ai"+location.search)}document.documentElement.classList.add("pwa","embed")}}catch(e){}</script><script>try{var t=localStorage.getItem("theme");if(t)document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script>try{
+  var vv=window.visualViewport, root=document.documentElement;
+  function setVH(){ root.style.setProperty("--app-vh",(vv?vv.height:innerHeight)+"px"); }
+  setVH();
+  if(vv){ vv.addEventListener("resize",setVH); vv.addEventListener("scroll",setVH); } else { addEventListener("resize",setVH); }
+}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
